@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older, now-irrelevant run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Release on purpose: some warnings (e.g. -Wmaybe-uninitialized) only fire
+  # when the optimiser runs, so this catches what a Debug build would miss.
+  build:
+    name: build (${{ matrix.cxx }}, Release)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false  # a gcc failure shouldn't hide whether clang passes
+      matrix:
+        cxx: [g++, clang++]
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure
+        run: cmake --preset release -DSEEKR_WERROR=ON
+      - name: Build
+        run: cmake --build --preset release
+      - name: Test
+        run: ctest --preset release
+
+  sanitizers:
+    name: sanitizers (clang++, ASan + UBSan)
+    runs-on: ubuntu-24.04
+    env:
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # Some runner kernels randomise mmap addresses with 32 bits of entropy,
+      # which can land allocations where ASan's shadow memory must live and make
+      # instrumented binaries crash at start-up (a known GitHub runner issue).
+      # 28 bits is the long-standing default and is safe.
+      - name: Reduce mmap randomisation for ASan
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Configure
+        run: cmake --preset asan -DSEEKR_WERROR=ON
+      - name: Build
+        run: cmake --build --preset asan
+      - name: Test
+        run: ctest --preset asan
+
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      # Pinned to the same major version used locally: output differs across versions.
+      - name: Install clang-format 18
+        run: sudo apt-get update && sudo apt-get install -y clang-format-18
+      - name: Check formatting
+        run: git ls-files -z '*.cpp' '*.hpp' | xargs -0 -r clang-format-18 --dry-run --Werror

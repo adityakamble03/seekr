@@ -1,0 +1,5 @@
+# CMake build trees (one per preset, see CMakePresets.json)
+/build/
+
+# clangd's index cache
+/.cache/
