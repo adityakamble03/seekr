@@ -15,9 +15,16 @@ FetchContent_MakeAvailable(googletest)
 
 # One test binary for the whole project: each module adds its *_test.cpp here.
 add_executable(seekr_tests
+  text/analyzer_test.cpp
+  text/porter_stemmer_test.cpp
+  text/tokenizer_test.cpp
+  text/unicode_test.cpp
   version_test.cpp)
 target_link_libraries(seekr_tests PRIVATE seekr seekr_warnings GTest::gtest_main)
-target_compile_definitions(seekr_tests PRIVATE SEEKR_EXPECTED_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(seekr_tests PRIVATE
+  SEEKR_EXPECTED_VERSION="${PROJECT_VERSION}"
+  # Absolute path to tests/data, so tests find their files whatever directory ctest runs in.
+  SEEKR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 
 # After each build, runs the binary to list its TEST()s and registers each one
 # with CTest, so `ctest` reports, times and filters individual test cases.

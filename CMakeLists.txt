@@ -55,6 +55,10 @@ endif()
 
 # --- Library -----------------------------------------------------------------
 add_library(seekr STATIC
+  src/text/analyzer.cpp
+  src/text/porter_stemmer.cpp
+  src/text/tokenizer.cpp
+  src/text/unicode.cpp
   src/version.cpp)
 target_include_directories(seekr PUBLIC ${PROJECT_SOURCE_DIR}/include)
 # The version is written once, in project() above, and injected here.

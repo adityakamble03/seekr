@@ -19,7 +19,7 @@ reproduce them.
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | CMake skeleton, CI (gcc, clang, ASan + UBSan, clang-format) | done |
-| M1 | Text analysis: tokenizer, stopwords, Porter stemmer | planned |
+| M1 | Text analysis: UTF-8 decoding, ASCII folding, tokenizer, stopwords, Porter stemmer | done |
 | M2 | In-memory inverted index, BM25, AND/OR queries, CLI | planned |
 | M3 | On-disk compressed segments, mmap, merging, WAND | planned |
 | M4 | HNSW from scratch | planned |
