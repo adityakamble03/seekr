@@ -1,0 +1,6 @@
+{"_id": "coffee", "title": "Coffee", "text": "Coffee is brewed from roasted coffee beans.", "metadata": {}}
+{"_id": "tea", "title": "Tea", "text": "Tea is brewed from the leaves of the tea plant.", "metadata": {}}
+{"_id": "cafe", "title": "Café culture", "text": "A café serves coffee and tea to its guests.", "metadata": {}}
+
+{"_id": "beans", "title": "", "text": "Beans and lentils are legumes.", "metadata": {}}
+{"_id": "press", "text": "The printing press changed history."}

@@ -21,7 +21,7 @@ char to_lower_ascii(char32_t cp) {
 }
 
 bool is_apostrophe(char32_t cp) {
-  return cp == U'\'' || cp == U'’';  // ' and ’ (the "smart quote" most editors produce)
+  return cp == U'\'' || cp == U'\u2019';  // ' and ’ (the "smart quote" most editors produce)
 }
 
 // Does `text` begin with a character that would become part of a term?

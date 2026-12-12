@@ -15,6 +15,12 @@ FetchContent_MakeAvailable(googletest)
 
 # One test binary for the whole project: each module adds its *_test.cpp here.
 add_executable(seekr_tests
+  corpus_test.cpp
+  index/index_io_test.cpp
+  index/inverted_index_test.cpp
+  search/bm25_test.cpp
+  search/lexical_search_test.cpp
+  search/top_k_test.cpp
   text/analyzer_test.cpp
   text/porter_stemmer_test.cpp
   text/tokenizer_test.cpp
@@ -29,3 +35,13 @@ target_compile_definitions(seekr_tests PRIVATE
 # After each build, runs the binary to list its TEST()s and registers each one
 # with CTest, so `ctest` reports, times and filters individual test cases.
 gtest_discover_tests(seekr_tests)
+
+# End-to-end test of the command-line tools: index a small corpus, run queries
+# and bad command lines, and check exit codes and output (see cli_test.cmake).
+add_test(NAME cli
+  COMMAND ${CMAKE_COMMAND}
+    -DSEEKR_INDEX=$<TARGET_FILE:seekr-index>
+    -DSEEKR_SEARCH=$<TARGET_FILE:seekr-search>
+    -DCORPUS=${CMAKE_CURRENT_SOURCE_DIR}/data/tiny_corpus.jsonl
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)

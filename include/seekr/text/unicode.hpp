@@ -6,7 +6,7 @@
 namespace seekr::text {
 
 // U+FFFD REPLACEMENT CHARACTER: what decode_utf8() returns for malformed input.
-inline constexpr char32_t kReplacementChar = U'�';
+inline constexpr char32_t kReplacementChar = U'\uFFFD';
 
 struct Utf8Decode {
   char32_t code_point;  // the decoded code point, or kReplacementChar if the input is malformed

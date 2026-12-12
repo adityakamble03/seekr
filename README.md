@@ -20,7 +20,7 @@ reproduce them.
 |---|---|---|
 | M0 | CMake skeleton, CI (gcc, clang, ASan + UBSan, clang-format) | done |
 | M1 | Text analysis: UTF-8 decoding, ASCII folding, tokenizer, stopwords, Porter stemmer | done |
-| M2 | In-memory inverted index, BM25, AND/OR queries, CLI | planned |
+| M2 | In-memory inverted index, BM25, AND/OR queries, CLI | done |
 | M3 | On-disk compressed segments, mmap, merging, WAND | planned |
 | M4 | HNSW from scratch | planned |
 | M5 | Dense embeddings | planned |
@@ -32,8 +32,8 @@ reproduce them.
 ## Building
 
 Seekr targets Linux. On Windows, build inside WSL2. You need CMake 3.25 or
-newer, Ninja, and GCC or Clang; CI tests GCC 13 and Clang 18. GoogleTest is
-downloaded automatically.
+newer, Ninja, and GCC or Clang; CI tests GCC 13 and Clang 18. GoogleTest and
+nlohmann/json are downloaded automatically.
 
 ```sh
 cmake --preset debug           # presets: debug, release, asan (Debug + ASan + UBSan)
@@ -45,3 +45,24 @@ ctest --preset debug
 - **Clang:** configure a fresh build directory with `CXX=clang++`, e.g.
   `CXX=clang++ cmake --preset debug -B build/debug-clang`.
 - **Formatting:** `git ls-files '*.cpp' '*.hpp' | xargs clang-format -i`.
+
+## Usage
+
+Index a corpus in [BEIR](https://github.com/beir-cellar/beir)'s JSONL format
+(one `{"_id": ..., "title": ..., "text": ...}` object per line), then query it:
+
+```sh
+cmake --preset release && cmake --build --preset release
+build/release/tools/seekr-index corpus.jsonl my-index
+build/release/tools/seekr-search my-index "tnf alpha receptor signalling" -k 5
+build/release/tools/seekr-search my-index "tnf receptor" --mode and --k1 1.2 --b 0.75
+```
+
+`seekr-search` prints one hit per line: rank, document id and BM25 score,
+separated by tabs. Options:
+
+| Option | Meaning | Default |
+|---|---|---|
+| `-k N` | number of hits | 10 |
+| `--mode or\|and` | match documents with any / every query term | `or` |
+| `--k1 X`, `--b X` | BM25 term-frequency saturation and length normalization | 0.9, 0.4 |

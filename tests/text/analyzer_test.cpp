@@ -48,5 +48,15 @@ TEST(Analyze, InputWithNoContentWordsGivesNoTerms) {
   EXPECT_EQ(analyze("To be, or not to be: that is the..."), Terms{});
 }
 
+TEST(CountTerms, ListsEachAnalyzedTermOnceWithItsCountSortedByTerm) {
+  EXPECT_EQ(count_terms("Dogs and cats, the cat and a bird. DOG!"),
+            (std::vector<TermCount>{{"bird", 1}, {"cat", 2}, {"dog", 2}}));
+}
+
+TEST(CountTerms, InputWithNoContentWordsGivesNoCounts) {
+  EXPECT_EQ(count_terms(""), std::vector<TermCount>{});
+  EXPECT_EQ(count_terms("the and of"), std::vector<TermCount>{});
+}
+
 }  // namespace
 }  // namespace seekr::text

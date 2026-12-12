@@ -53,8 +53,31 @@ if(SEEKR_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
+# Debug builds also bounds-check the standard library: vector::operator[], span, front() and
+# the like abort on a bad index instead of reading past the end. ASan only notices reads
+# outside the allocation, not ones in a vector's unused capacity. (_GLIBCXX_ASSERTIONS doesn't
+# change the ABI, unlike _GLIBCXX_DEBUG, so it mixes freely with code built without it.)
+add_compile_definitions($<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>)
+
+# --- Dependencies ------------------------------------------------------------
+include(FetchContent)
+# nlohmann/json parses corpus files. Pinned to a release tarball + SHA-256, like GoogleTest
+# (see tests/CMakeLists.txt).
+FetchContent_Declare(nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+  SYSTEM)
+# No implicit conversions out of a JSON value: reading a field takes an explicit
+# get<std::string>(), so every assumption about a field's type is visible in the code.
+set(JSON_ImplicitConversions OFF)
+FetchContent_MakeAvailable(nlohmann_json)
+
 # --- Library -----------------------------------------------------------------
 add_library(seekr STATIC
+  src/corpus.cpp
+  src/index/index_io.cpp
+  src/index/inverted_index.cpp
+  src/search/lexical_search.cpp
   src/text/analyzer.cpp
   src/text/porter_stemmer.cpp
   src/text/tokenizer.cpp
@@ -63,7 +86,10 @@ add_library(seekr STATIC
 target_include_directories(seekr PUBLIC ${PROJECT_SOURCE_DIR}/include)
 # The version is written once, in project() above, and injected here.
 target_compile_definitions(seekr PRIVATE SEEKR_VERSION="${PROJECT_VERSION}")
-target_link_libraries(seekr PRIVATE seekr_warnings)
+target_link_libraries(seekr PRIVATE seekr_warnings nlohmann_json::nlohmann_json)
+
+# --- Tools -------------------------------------------------------------------
+add_subdirectory(tools)
 
 # --- Tests -------------------------------------------------------------------
 if(SEEKR_BUILD_TESTS)

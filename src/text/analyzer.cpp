@@ -40,4 +40,17 @@ std::vector<std::string> analyze(std::string_view text) {
   return terms;
 }
 
+std::vector<TermCount> count_terms(std::string_view text) {
+  std::vector<std::string> terms = analyze(text);
+  std::ranges::sort(terms);
+  // After sorting, equal terms sit next to each other: each run of them becomes one TermCount.
+  std::vector<TermCount> counts;
+  for (auto run = terms.begin(); run != terms.end();) {
+    const auto run_end = std::upper_bound(run, terms.end(), *run);
+    counts.push_back({std::move(*run), static_cast<std::size_t>(run_end - run)});
+    run = run_end;
+  }
+  return counts;
+}
+
 }  // namespace seekr::text
