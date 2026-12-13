@@ -3,9 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
-#include <stdexcept>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace seekr::index {
@@ -79,53 +77,6 @@ TEST(InvertedIndex, DocumentLengthCountsTermsAfterStopwordRemoval) {
   EXPECT_EQ(index.doc_length(3), 3u);
   EXPECT_EQ(index.total_length(), 8u);
   EXPECT_EQ(index.average_doc_length(), 2.0);
-}
-
-TEST(InvertedIndexFromParts, RebuildsTheSameIndex) {
-  const InvertedIndex original = make_pets_index();
-  const InvertedIndex rebuilt =
-      InvertedIndex::from_parts({"d0", "d1", "d2", "d3"}, original.dictionary());
-  EXPECT_EQ(rebuilt.num_docs(), 4u);
-  EXPECT_EQ(rebuilt.dictionary(), original.dictionary());
-  for (DocId doc = 0; doc < 4; ++doc) {
-    EXPECT_EQ(rebuilt.external_id(doc), original.external_id(doc));
-    EXPECT_EQ(rebuilt.doc_length(doc), original.doc_length(doc)) << doc;
-  }
-  EXPECT_EQ(rebuilt.total_length(), original.total_length());
-}
-
-TEST(InvertedIndexFromParts, AcceptsDocumentsWithoutTerms) {
-  const InvertedIndex index = InvertedIndex::from_parts({"a", "b"}, {});
-  EXPECT_EQ(index.num_docs(), 2u);
-  EXPECT_EQ(index.doc_length(1), 0u);
-}
-
-TEST(InvertedIndexFromParts, RejectsInvalidPostingLists) {
-  const std::vector<std::string> ids{"a", "b", "c"};
-  const auto expect_rejected = [&ids](std::string term, PostingList list) {
-    TermDictionary postings;
-    postings.emplace(std::move(term), std::move(list));
-    EXPECT_THROW(InvertedIndex::from_parts(ids, std::move(postings)), std::invalid_argument);
-  };
-  expect_rejected("cat", {});                // no postings
-  expect_rejected("cat", {{0, 1}, {1}});     // more ids than frequencies
-  expect_rejected("cat", {{3}, {1}});        // no document 3
-  expect_rejected("cat", {{1, 0}, {1, 1}});  // out of order
-  expect_rejected("cat", {{1, 1}, {1, 1}});  // repeated document
-  expect_rejected("cat", {{0, 2}, {1, 0}});  // zero frequency
-  expect_rejected("", {{0}, {1}});           // empty term
-
-  TermDictionary valid;
-  valid.emplace("cat", PostingList{{0, 2}, {1, 4}});
-  EXPECT_NO_THROW(InvertedIndex::from_parts(ids, std::move(valid)));
-}
-
-TEST(InvertedIndexFromParts, RejectsDocumentsLongerThan32BitLengths) {
-  // Each list alone is valid, but together they make document 0 longer than 2^32 - 1 terms.
-  TermDictionary postings;
-  postings.emplace("cat", PostingList{{0}, {3'000'000'000u}});
-  postings.emplace("dog", PostingList{{0}, {3'000'000'000u}});
-  EXPECT_THROW(InvertedIndex::from_parts({"a"}, std::move(postings)), std::invalid_argument);
 }
 
 }  // namespace

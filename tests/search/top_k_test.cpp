@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -42,6 +43,22 @@ TEST(TopK, ReturnsEverythingWhenThereAreFewerThanK) {
 }
 
 TEST(TopK, KeepsNothingWhenKIsZero) { EXPECT_EQ(top_k(0, {{1, 1.0f}, {2, 2.0f}}), Hits{}); }
+
+TEST(TopK, ThresholdIsTheScoreANewHitMustBeat) {
+  constexpr float kInfinity = std::numeric_limits<float>::infinity();
+  TopK top(2);
+  EXPECT_EQ(top.threshold(), -kInfinity);  // room left: anything gets in
+  top.push({0, 3.0f});
+  EXPECT_EQ(top.threshold(), -kInfinity);
+  top.push({1, 1.0f});
+  EXPECT_EQ(top.threshold(), 1.0f);  // full: the worst kept score
+  top.push({2, 1.0f});               // a tie with a higher DocId stays out...
+  EXPECT_EQ(top.threshold(), 1.0f);
+  top.push({3, 2.0f});  // ...a higher score gets in
+  EXPECT_EQ(top.threshold(), 2.0f);
+  EXPECT_EQ(top.take_sorted(), (Hits{{0, 3.0f}, {3, 2.0f}}));
+  EXPECT_EQ(TopK(0).threshold(), kInfinity);  // nothing can get in
+}
 
 TEST(TopK, TakeSortedEmptiesIt) {
   TopK top(5);

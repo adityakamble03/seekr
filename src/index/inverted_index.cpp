@@ -16,44 +16,7 @@ namespace {
 
 constexpr std::uint64_t kMaxDocLength = std::numeric_limits<std::uint32_t>::max();
 
-[[noreturn]] void reject(const std::string& term, std::string_view problem) {
-  throw std::invalid_argument("posting list of '" + term + "' " + std::string(problem));
-}
-
 }  // namespace
-
-InvertedIndex InvertedIndex::from_parts(std::vector<std::string> external_ids,
-                                        TermDictionary postings) {
-  if (external_ids.size() > kMaxDocs) throw std::invalid_argument("too many documents");
-  const std::size_t num_docs = external_ids.size();
-
-  std::vector<std::uint64_t> lengths(num_docs, 0);
-  for (const auto& [term, list] : postings) {
-    if (term.empty()) throw std::invalid_argument("empty term");
-    if (list.docs.empty()) reject(term, "is empty");
-    if (list.docs.size() != list.freqs.size()) {
-      reject(term, "has different numbers of ids and frequencies");
-    }
-    for (std::size_t i = 0; i < list.docs.size(); ++i) {
-      const DocId doc = list.docs[i];
-      if (doc >= num_docs) reject(term, "refers to a missing document");
-      if (i > 0 && doc <= list.docs[i - 1]) reject(term, "is not in increasing DocId order");
-      if (list.freqs[i] == 0) reject(term, "has a zero frequency");
-      lengths[doc] += list.freqs[i];
-    }
-  }
-
-  InvertedIndex index;
-  index.doc_lengths_.reserve(num_docs);
-  for (const std::uint64_t length : lengths) {
-    if (length > kMaxDocLength) throw std::invalid_argument("a document has too many terms");
-    index.doc_lengths_.push_back(static_cast<std::uint32_t>(length));
-    index.total_length_ += length;
-  }
-  index.external_ids_ = std::move(external_ids);
-  index.postings_ = std::move(postings);
-  return index;
-}
 
 DocId InvertedIndex::add_document(std::string external_id, std::string_view text) {
   if (num_docs() >= kMaxDocs) throw std::length_error("the index is full");

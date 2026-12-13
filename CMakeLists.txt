@@ -10,6 +10,7 @@ project(seekr
 # PROJECT_IS_TOP_LEVEL: build tests by default only when Seekr is the main
 # project, not when another project pulls it in with add_subdirectory().
 option(SEEKR_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(SEEKR_BUILD_BENCHMARKS "Build the benchmarks (Google Benchmark)" ${PROJECT_IS_TOP_LEVEL})
 # Off by default so that a newer compiler with new warnings doesn't break
 # someone's build; CI turns it on so that no warning can be merged.
 option(SEEKR_WERROR "Treat compiler warnings as errors" OFF)
@@ -75,8 +76,11 @@ FetchContent_MakeAvailable(nlohmann_json)
 # --- Library -----------------------------------------------------------------
 add_library(seekr STATIC
   src/corpus.cpp
-  src/index/index_io.cpp
+  src/index/file_io.cpp
+  src/index/index.cpp
   src/index/inverted_index.cpp
+  src/index/postings.cpp
+  src/index/segment.cpp
   src/search/lexical_search.cpp
   src/text/analyzer.cpp
   src/text/porter_stemmer.cpp
@@ -87,12 +91,20 @@ target_include_directories(seekr PUBLIC ${PROJECT_SOURCE_DIR}/include)
 # The version is written once, in project() above, and injected here.
 target_compile_definitions(seekr PRIVATE SEEKR_VERSION="${PROJECT_VERSION}")
 target_link_libraries(seekr PRIVATE seekr_warnings nlohmann_json::nlohmann_json)
+# Every search algorithm must give bit-identical scores (docs/DESIGN.md, section 6), so a score
+# must be computed the same way wherever bm25.hpp's inline code ends up. Forbid fusing a * b + c
+# into one FMA instruction, which a compiler may do at some call sites and not at others. PUBLIC,
+# so that code including bm25.hpp (such as the tests' reference scorer) computes the same way.
+target_compile_options(seekr PUBLIC -ffp-contract=off)
 
 # --- Tools -------------------------------------------------------------------
 add_subdirectory(tools)
 
-# --- Tests -------------------------------------------------------------------
+# --- Tests and benchmarks ----------------------------------------------------
 if(SEEKR_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+endif()
+if(SEEKR_BUILD_BENCHMARKS)
+  add_subdirectory(benchmarks)
 endif()

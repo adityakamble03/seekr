@@ -57,17 +57,19 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 
 # --- Indexing -----------------------------------------------------------------
 run(0 "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/index")
-if(NOT ERR MATCHES "indexed 5 documents")
+if(NOT ERR MATCHES "indexed 5 documents" OR NOT ERR MATCHES "1 segments, 24 postings")
   message(FATAL_ERROR "unexpected seekr-index output:\n${ERR}")
 endif()
 
-# The same corpus gives a byte-identical index.
+# The same corpus gives byte-identical files.
 run(0 "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/index2")
-file(SHA256 "${WORK_DIR}/index/index.bin" first)
-file(SHA256 "${WORK_DIR}/index2/index.bin" second)
-if(NOT first STREQUAL second)
-  message(FATAL_ERROR "indexing the same corpus twice gave different files")
-endif()
+foreach(file manifest.json seg-000001.seg)
+  file(SHA256 "${WORK_DIR}/index/${file}" first)
+  file(SHA256 "${WORK_DIR}/index2/${file}" second)
+  if(NOT first STREQUAL second)
+    message(FATAL_ERROR "indexing the same corpus twice gave different ${file} files")
+  endif()
+endforeach()
 
 # --- Searching ----------------------------------------------------------------
 expect_hits("coffee;cafe" "coffee")
@@ -87,14 +89,40 @@ expect_hits("" "zebra")  # no document has it
 expect_hits("" "coffee zebra" --mode and)
 expect_hits("coffee;cafe" "coffee zebra" --mode or)
 expect_hits("" "the")  # only a stopword
+foreach(algorithm exhaustive wand bmw)
+  expect_hits("cafe;coffee;tea" "coffee tea" --algorithm ${algorithm})
+  expect_hits("coffee" "coffee tea brewed" -k 1 --algorithm ${algorithm})
+endforeach()
+
+# --- Segments -------------------------------------------------------------------
+# One segment per document, or per two: the output, scores included, is exactly the same as from
+# one segment, because BM25's statistics are taken over the whole index.
+foreach(segment_docs 1 2)
+  run(0 "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/split${segment_docs}" --segment-docs ${segment_docs})
+  foreach(query "coffee" "coffee tea" "brewed beans printing" "tea")
+    run(0 "${SEEKR_SEARCH}" "${WORK_DIR}/index" "${query}" -k 10)
+    set(expected "${OUT}")
+    run(0 "${SEEKR_SEARCH}" "${WORK_DIR}/split${segment_docs}" "${query}" -k 10)
+    if(NOT OUT STREQUAL expected)
+      message(FATAL_ERROR "'${query}' on ${segment_docs}-document segments:\n${OUT}\n"
+                          "on one segment:\n${expected}")
+    endif()
+  endforeach()
+endforeach()
+if(NOT EXISTS "${WORK_DIR}/split1/seg-000005.seg" OR EXISTS "${WORK_DIR}/split1/seg-000006.seg")
+  message(FATAL_ERROR "--segment-docs 1 should write five segments")
+endif()
 
 # --- Errors -------------------------------------------------------------------
 expect_error(2 "usage: seekr-index" "${SEEKR_INDEX}")
+expect_error(2 "--segment-docs must be at least 1" "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/x" --segment-docs 0)
+expect_error(2 "unknown option --merge" "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/x" --merge)
 expect_error(1 "cannot open" "${SEEKR_INDEX}" "${WORK_DIR}/missing.jsonl" "${WORK_DIR}/x")
+expect_error(1 "already holds an index" "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/index")
 file(WRITE "${WORK_DIR}/bad.jsonl" "{\"_id\": \"a\", \"text\": \"ok\"}\n{\"_id\": \"b\", \"text\": \n")
-expect_error(1 "bad\\.jsonl:2: invalid JSON" "${SEEKR_INDEX}" "${WORK_DIR}/bad.jsonl" "${WORK_DIR}/x")
+expect_error(1 "bad\\.jsonl:2: invalid JSON" "${SEEKR_INDEX}" "${WORK_DIR}/bad.jsonl" "${WORK_DIR}/bad")
 file(WRITE "${WORK_DIR}/no_id.jsonl" "{\"text\": \"no id\"}\n")
-expect_error(1 "no_id\\.jsonl:1: missing \"_id\"" "${SEEKR_INDEX}" "${WORK_DIR}/no_id.jsonl" "${WORK_DIR}/x")
+expect_error(1 "no_id\\.jsonl:1: missing \"_id\"" "${SEEKR_INDEX}" "${WORK_DIR}/no_id.jsonl" "${WORK_DIR}/no_id")
 
 expect_error(2 "usage: seekr-search" "${SEEKR_SEARCH}")
 expect_error(2 "expected an index directory and a query" "${SEEKR_SEARCH}" "${WORK_DIR}/index")
@@ -102,8 +130,13 @@ expect_error(2 "-k needs a value" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee"
 expect_error(2 "invalid value for -k: 'ten'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" -k ten)
 expect_error(2 "invalid value for -k: '-1'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" -k -1)
 expect_error(2 "invalid value for --mode: 'xor'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --mode xor)
+expect_error(2 "invalid value for --algorithm: 'fast'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --algorithm fast)
 expect_error(2 "unknown option --verbose" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --verbose)
 expect_error(1 "b must be in \\[0, 1\\]" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --b 2)
-expect_error(1 "cannot open" "${SEEKR_SEARCH}" "${WORK_DIR}/missing" "coffee")
-file(WRITE "${WORK_DIR}/corrupt/index.bin" "not an index")
-expect_error(1 "not a Seekr index" "${SEEKR_SEARCH}" "${WORK_DIR}/corrupt" "coffee")
+expect_error(1 "no index in" "${SEEKR_SEARCH}" "${WORK_DIR}/missing" "coffee")
+file(MAKE_DIRECTORY "${WORK_DIR}/corrupt")
+file(WRITE "${WORK_DIR}/corrupt/manifest.json" "{\"format_version\": 1}")
+expect_error(1 "manifest\\.json: \"next_segment\" missing" "${SEEKR_SEARCH}" "${WORK_DIR}/corrupt" "coffee")
+file(WRITE "${WORK_DIR}/corrupt/manifest.json" "{\"format_version\": 1, \"next_segment\": 2, \"segments\": [1]}")
+file(WRITE "${WORK_DIR}/corrupt/seg-000001.seg" "not a segment")
+expect_error(1 "seg-000001\\.seg: not a Seekr segment" "${SEEKR_SEARCH}" "${WORK_DIR}/corrupt" "coffee")

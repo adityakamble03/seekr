@@ -21,7 +21,7 @@ reproduce them.
 | M0 | CMake skeleton, CI (gcc, clang, ASan + UBSan, clang-format) | done |
 | M1 | Text analysis: UTF-8 decoding, ASCII folding, tokenizer, stopwords, Porter stemmer | done |
 | M2 | In-memory inverted index, BM25, AND/OR queries, CLI | done |
-| M3 | On-disk compressed segments, mmap, merging, WAND | planned |
+| M3 | On-disk compressed segments, mmap, merging, WAND and Block-Max WAND | done |
 | M4 | HNSW from scratch | planned |
 | M5 | Dense embeddings | planned |
 | M6 | Hybrid retrieval (RRF, weighted fusion) | planned |
@@ -32,8 +32,8 @@ reproduce them.
 ## Building
 
 Seekr targets Linux. On Windows, build inside WSL2. You need CMake 3.25 or
-newer, Ninja, and GCC or Clang; CI tests GCC 13 and Clang 18. GoogleTest and
-nlohmann/json are downloaded automatically.
+newer, Ninja, and GCC or Clang; CI tests GCC 13 and Clang 18. GoogleTest, Google
+Benchmark and nlohmann/json are downloaded automatically.
 
 ```sh
 cmake --preset debug           # presets: debug, release, asan (Debug + ASan + UBSan)
@@ -58,6 +58,13 @@ build/release/tools/seekr-search my-index "tnf alpha receptor signalling" -k 5
 build/release/tools/seekr-search my-index "tnf receptor" --mode and --k1 1.2 --b 0.75
 ```
 
+`seekr-index` writes the index to a directory of immutable, compressed segment
+files plus a `manifest.json` listing them. It indexes the corpus in batches of
+`--segment-docs N` documents (default 100,000), writes each batch as a
+segment, and merges small segments as it goes. `seekr-search` memory-maps the
+segments. The file formats, commit protocol, merge policy and query
+algorithms are described in [docs/DESIGN.md](docs/DESIGN.md).
+
 `seekr-search` prints one hit per line: rank, document id and BM25 score,
 separated by tabs. Options:
 
@@ -66,3 +73,17 @@ separated by tabs. Options:
 | `-k N` | number of hits | 10 |
 | `--mode or\|and` | match documents with any / every query term | `or` |
 | `--k1 X`, `--b X` | BM25 term-frequency saturation and length normalization | 0.9, 0.4 |
+| `--algorithm exhaustive\|wand\|bmw` | how an `or` query finds its top k: score every match, WAND, or Block-Max WAND. All three return identical results | `wand` |
+
+## Benchmarks
+
+```sh
+build/release/benchmarks/seekr_bench
+```
+
+This compares exhaustive scoring, WAND and Block-Max WAND on a synthetic
+200,000-document corpus (and checks that they agree), and measures posting
+list decoding. Measurements on BEIR corpora are in
+[docs/DESIGN.md](docs/DESIGN.md#7-measurements): at k = 10, WAND is 1.6x
+faster than exhaustive scoring on FiQA and 1.7x on TREC-COVID, with identical
+results.

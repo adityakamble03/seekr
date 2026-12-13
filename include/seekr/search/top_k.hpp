@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <ostream>
 #include <utility>
 #include <vector>
@@ -49,6 +50,16 @@ class TopK {
       heap_.back() = hit;
       std::ranges::push_heap(heap_, ranks_before);
     }
+  }
+
+  // The score a new hit must beat to be kept, given that its DocId is higher than every DocId
+  // pushed so far (as in document-at-a-time search, which visits documents in DocId order): on a
+  // tie, the lower DocId already kept wins. -infinity while fewer than k hits are kept, since
+  // then any hit is kept; +infinity if k is 0.
+  float threshold() const noexcept {
+    if (k_ == 0) return std::numeric_limits<float>::infinity();
+    if (heap_.size() < k_) return -std::numeric_limits<float>::infinity();
+    return heap_.front().score;
   }
 
   // The kept hits, best first. Leaves this TopK empty.

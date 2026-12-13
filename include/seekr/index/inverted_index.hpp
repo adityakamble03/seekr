@@ -46,15 +46,12 @@ using TermDictionary = std::unordered_map<std::string, PostingList, TermHash, st
 // external id and length. Lengths are kept for BM25's length normalization; storing them rather
 // than BM25 weights keeps k1 and b query-time parameters, so they can be tuned without
 // rebuilding the index.
+//
+// Documents are indexed here in batches, and each batch is then written out as an immutable
+// segment (see build_segment() and Index::add()); searches run on segments.
 class InvertedIndex {
  public:
   InvertedIndex() = default;
-
-  // Reassembles an index from its stored parts: the external id of each DocId, and the posting
-  // lists. Document lengths are derived (a document's length is the sum of its term frequencies).
-  // Throws std::invalid_argument unless every posting list is non-empty, sorted strictly
-  // increasing, refers only to existing documents and has only non-zero frequencies.
-  static InvertedIndex from_parts(std::vector<std::string> external_ids, TermDictionary postings);
 
   // Analyzes `text` and adds it as the next document. Returns its DocId. Throws std::length_error
   // if the index already holds kMaxDocs documents, or if the text has 2^32 or more terms.
