@@ -78,7 +78,7 @@ separated by tabs. Options:
 ## Benchmarks
 
 ```sh
-build/release/benchmarks/seekr_bench
+build/release/bench/seekr_bench
 ```
 
 This compares exhaustive scoring, WAND and Block-Max WAND on a synthetic

@@ -328,8 +328,8 @@ Document lengths, ids and terms add 0.7 bytes per posting, for 3.2-3.3 in all.
 |                               | 100  | 0.373      | **0.330** (1.13x)| 0.348 (1.07x)    |
 |                               | 1000 | **0.731**  | 0.735            | 0.753            |
 
-The synthetic corpus is `benchmarks/search_benchmark.cpp`: 200,000 documents of 20-180 words drawn
-from a Zipf distribution over 100,000 words. Run it with `build/release/benchmarks/seekr_bench`.
+The synthetic corpus is `bench/search_benchmark.cpp`: 200,000 documents of 20-180 words drawn
+from a Zipf distribution over 100,000 words. Run it with `build/release/bench/seekr_bench`.
 
 **Work per FiQA query at k = 10** (counted with an instrumented build):
 
@@ -353,21 +353,23 @@ What the numbers say:
   block, whose bound is the list's, and the check rules a range out at only 15% of steps. It wins
   on the synthetic corpus at k = 10. **WAND is the default** (`--algorithm` selects another).
 
-Changes that profiling (callgrind) showed mattered:
+Profiling with callgrind pointed at the changes below. The effect of the two marked (*) was
+measured separately on FiQA at k = 10, by putting the old code back in an otherwise identical
+Release build and alternating the binaries (medians of three rounds; single runs vary by about 5%).
 
-- **Table reads.** The block table's 32-bit loads were written as a loop over bytes, which GCC -O2
-  left as a loop. Written as one expression, each compiles to a single `mov`. Block-Max WAND reads
-  the table at every step, and got 15% faster.
+- **Table reads (*).** The block table's 32-bit loads were written as a loop over bytes, which GCC
+  doesn't turn into one load (Clang does). Written as a single expression, each is one `mov`. WAND
+  got 9% faster and Block-Max WAND, which reads the table at every step, 7%.
+- **Branch-free search (*).** Where a target lands inside a block is unpredictable, so the binary
+  search there uses conditional moves instead of `std::lower_bound`'s branches. Both got about 5%
+  faster.
 - **Precomputed block bounds.** Every block's bound is computed once per query (they are all needed
   for the term bound anyway), not decoded again from the impacts on demand.
 - **A fast path.** Before searching the table, Block-Max WAND first checks the cursor's own block,
   which usually already reaches the pivot.
-- **Branch-free search.** The binary search inside a block uses conditional moves. Where the target
-  lands is unpredictable, so `std::lower_bound` mispredicted about half its branches. This made
-  WAND and Block-Max WAND 4% faster.
 - **Tried and reverted:** decoding a block's frequencies only when first needed, as Lucene does.
-  Almost every block decoded here has a scored document in it, so it saved nothing and added
-  mispredictions.
+  Nearly every block decoded here has a scored document in it, so the instruction count didn't
+  change.
 
 SciFact retrieval quality is unchanged from the in-memory index of M2: nDCG@10 0.6769 and
 Recall@100 0.9287 for all three algorithms, whether the index is one segment, 8, or 52 batches

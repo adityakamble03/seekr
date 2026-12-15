@@ -13,7 +13,7 @@ namespace seekr::index {
 // whatever its byte order. Reading this way also never loads a uint32_t from an address that may
 // be misaligned (in a memory-mapped file, any address can be). The loads are spelled out as one
 // expression, not a loop: GCC and Clang recognize the expression and emit a single load on x86,
-// but GCC -O2 leaves a loop as a loop, and the block table is read in the search's inner loop.
+// while GCC misses it in a loop, and the block table is read in the search's inner loop.
 
 inline void put_u32(std::string& out, std::uint32_t value) {
   for (int shift = 0; shift < 32; shift += 8) {

@@ -1,7 +1,7 @@
 // Benchmarks for query evaluation: exhaustive OR scoring against WAND and Block-Max WAND, which
 // must return the same hits (checked before anything is timed), and posting-list decoding.
 //
-//   build/release/benchmarks/seekr_bench [--benchmark_filter=<regex>]
+//   build/release/bench/seekr_bench [--benchmark_filter=<regex>]
 //
 // The corpus is synthetic, so that the benchmark needs no download and every run sees the same
 // data: 200,000 documents of 20-180 words drawn from a 100,000-word vocabulary with Zipf

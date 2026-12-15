@@ -182,8 +182,8 @@ void PostingCursor::advance(DocId target) {
   }
   // The current block ends at or after target, so the first DocId >= target is in it. Binary
   // search for it, without branching on the data: each step halves [first, first + length] with
-  // a conditional move. Where target falls is unpredictable, and the branches of std::lower_bound
-  // were mispredicted at about half its steps.
+  // a conditional move. Where target falls is unpredictable, so the branches of std::lower_bound
+  // would often be mispredicted; this was measurably faster (see docs/DESIGN.md).
   const DocId* first = docs_.data() + pos_;
   std::size_t length = count_ - pos_;  // >= 1, as doc() < target
   while (length > 1) {
