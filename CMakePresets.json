@@ -24,13 +24,20 @@
       "name": "asan",
       "displayName": "Debug + AddressSanitizer + UBSan",
       "inherits": "base",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "SEEKR_SANITIZE": "ON" }
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "SEEKR_SANITIZE": "address,undefined" }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Optimized + ThreadSanitizer",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "SEEKR_SANITIZE": "thread" }
     }
   ],
   "buildPresets": [
     { "name": "debug", "configurePreset": "debug" },
     { "name": "release", "configurePreset": "release" },
-    { "name": "asan", "configurePreset": "asan" }
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "tsan", "configurePreset": "tsan" }
   ],
   "testPresets": [
     {
@@ -46,6 +53,7 @@
       "inherits": "base",
       "configurePreset": "asan",
       "environment": { "UBSAN_OPTIONS": "print_stacktrace=1" }
-    }
+    },
+    { "name": "tsan", "inherits": "base", "configurePreset": "tsan" }
   ]
 }

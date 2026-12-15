@@ -18,11 +18,11 @@ reproduce them.
 
 | Milestone | Scope | Status |
 |---|---|---|
-| M0 | CMake skeleton, CI (gcc, clang, ASan + UBSan, clang-format) | done |
+| M0 | CMake skeleton, CI (gcc, clang, ASan + UBSan, TSan, clang-format) | done |
 | M1 | Text analysis: UTF-8 decoding, ASCII folding, tokenizer, stopwords, Porter stemmer | done |
 | M2 | In-memory inverted index, BM25, AND/OR queries, CLI | done |
 | M3 | On-disk compressed segments, mmap, merging, WAND and Block-Max WAND | done |
-| M4 | HNSW from scratch | planned |
+| M4 | HNSW from scratch: AVX2 kernels, concurrent build, serialization | done |
 | M5 | Dense embeddings | planned |
 | M6 | Hybrid retrieval (RRF, weighted fusion) | planned |
 | M7 | Evaluation (BEIR) and benchmarks | planned |
@@ -36,7 +36,7 @@ newer, Ninja, and GCC or Clang; CI tests GCC 13 and Clang 18. GoogleTest, Google
 Benchmark and nlohmann/json are downloaded automatically.
 
 ```sh
-cmake --preset debug           # presets: debug, release, asan (Debug + ASan + UBSan)
+cmake --preset debug           # presets: debug, release, asan (ASan + UBSan), tsan
 cmake --build --preset debug
 ctest --preset debug
 ```
@@ -78,12 +78,17 @@ separated by tabs. Options:
 ## Benchmarks
 
 ```sh
-build/release/bench/seekr_bench
+build/release/bench/seekr_bench   # lexical search
+build/release/bench/hnsw_bench    # vector search
 ```
 
-This compares exhaustive scoring, WAND and Block-Max WAND on a synthetic
+`seekr_bench` compares exhaustive scoring, WAND and Block-Max WAND on a synthetic
 200,000-document corpus (and checks that they agree), and measures posting
 list decoding. Measurements on BEIR corpora are in
-[docs/DESIGN.md](docs/DESIGN.md#7-measurements): at k = 10, WAND is 1.6x
+[docs/DESIGN.md](docs/DESIGN.md#8-lexical-search-measurements): at k = 10, WAND is 1.6x
 faster than exhaustive scoring on FiQA and 1.7x on TREC-COVID, with identical
 results.
+
+`hnsw_bench` measures the distance kernels, the HNSW build with 1 to 16 threads, and recall@10
+against search time. [Results](docs/DESIGN.md#recall-and-speed): recall@10 of 0.998 in 166 us per
+query, against 1.3 ms for an exact scan of 20,000 vectors.

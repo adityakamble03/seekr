@@ -16,6 +16,8 @@ FetchContent_MakeAvailable(googletest)
 # One test binary for the whole project: each module adds its *_test.cpp here.
 add_executable(seekr_tests
   corpus_test.cpp
+  dense/distance_test.cpp
+  dense/hnsw_test.cpp
   index/encoding_test.cpp
   index/file_io_test.cpp
   index/index_test.cpp

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace seekr::index {
 
@@ -63,5 +64,27 @@ inline std::uint32_t read_varint(const char*& pos, const char* end) {
     if ((byte & 0x80u) == 0) return value;
   }
 }
+
+// Reads a file's sections front to back. Everything throws std::runtime_error instead of reading
+// past the end, so a corrupt count or offset is caught before it is used.
+class SectionReader {
+ public:
+  explicit SectionReader(std::string_view bytes) : rest_(bytes) {}
+
+  std::size_t remaining() const noexcept { return rest_.size(); }
+
+  std::string_view take(std::uint64_t size) {
+    if (size > rest_.size()) throw std::runtime_error("truncated file");
+    const std::string_view section = rest_.substr(0, size);
+    rest_.remove_prefix(size);
+    return section;
+  }
+
+  std::uint32_t u32() { return load_u32(take(4).data()); }
+  std::uint64_t u64() { return load_u64(take(8).data()); }
+
+ private:
+  std::string_view rest_;
+};
 
 }  // namespace seekr::index

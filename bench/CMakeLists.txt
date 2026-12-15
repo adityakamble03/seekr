@@ -15,3 +15,6 @@ FetchContent_MakeAvailable(benchmark)
 # Not run by ctest: timings only mean something in a Release build on a quiet machine.
 add_executable(seekr_bench search_benchmark.cpp)
 target_link_libraries(seekr_bench PRIVATE seekr seekr_warnings benchmark::benchmark)
+
+add_executable(hnsw_bench hnsw_benchmark.cpp)
+target_link_libraries(hnsw_bench PRIVATE seekr seekr_warnings benchmark::benchmark)

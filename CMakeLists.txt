@@ -14,7 +14,15 @@ option(SEEKR_BUILD_BENCHMARKS "Build the benchmarks (Google Benchmark)" ${PROJEC
 # Off by default so that a newer compiler with new warnings doesn't break
 # someone's build; CI turns it on so that no warning can be merged.
 option(SEEKR_WERROR "Treat compiler warnings as errors" OFF)
-option(SEEKR_SANITIZE "Instrument with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
+set(SEEKR_SANITIZE "" CACHE STRING
+  "Sanitizers to build with, as -fsanitize= takes them: address,undefined or thread")
+# The processor is checked again at run time, so a build with this ON also works without AVX2.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  set(seekr_is_x86 ON)
+else()
+  set(seekr_is_x86 OFF)
+endif()
+option(SEEKR_AVX2 "Compile the AVX2 version of the vector distance" ${seekr_is_x86})
 
 # All flags below use GCC/Clang syntax. Seekr targets Linux only (it will use
 # POSIX mmap), so MSVC is rejected up front instead of failing on odd flags.
@@ -48,10 +56,10 @@ target_compile_options(seekr_warnings INTERFACE
 # add_compile_options() only affects targets created after it.
 if(SEEKR_SANITIZE)
   add_compile_options(
-    -fsanitize=address,undefined
+    -fsanitize=${SEEKR_SANITIZE}
     -fno-sanitize-recover=all  # UBSan aborts on the first error instead of logging and going on
     -fno-omit-frame-pointer)   # keeps sanitizer stack traces complete
-  add_link_options(-fsanitize=address,undefined)
+  add_link_options(-fsanitize=${SEEKR_SANITIZE})
 endif()
 
 # Debug builds also bounds-check the standard library: vector::operator[], span, front() and
@@ -73,9 +81,13 @@ FetchContent_Declare(nlohmann_json
 set(JSON_ImplicitConversions OFF)
 FetchContent_MakeAvailable(nlohmann_json)
 
+find_package(Threads REQUIRED)  # std::async and std::mutex need pthreads on some systems
+
 # --- Library -----------------------------------------------------------------
 add_library(seekr STATIC
   src/corpus.cpp
+  src/dense/distance.cpp
+  src/dense/hnsw.cpp
   src/index/file_io.cpp
   src/index/index.cpp
   src/index/inverted_index.cpp
@@ -90,7 +102,15 @@ add_library(seekr STATIC
 target_include_directories(seekr PUBLIC ${PROJECT_SOURCE_DIR}/include)
 # The version is written once, in project() above, and injected here.
 target_compile_definitions(seekr PRIVATE SEEKR_VERSION="${PROJECT_VERSION}")
-target_link_libraries(seekr PRIVATE seekr_warnings nlohmann_json::nlohmann_json)
+target_link_libraries(seekr
+  PUBLIC Threads::Threads
+  PRIVATE seekr_warnings nlohmann_json::nlohmann_json)
+if(SEEKR_AVX2)
+  target_sources(seekr PRIVATE src/dense/distance_avx2.cpp)
+  # Only this file: the rest of the library must run on any x86-64 processor.
+  set_source_files_properties(src/dense/distance_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
+  target_compile_definitions(seekr PUBLIC SEEKR_AVX2)
+endif()
 # Every search algorithm must give bit-identical scores (docs/DESIGN.md, section 6), so a score
 # must be computed the same way wherever bm25.hpp's inline code ends up. Forbid fusing a * b + c
 # into one FMA instruction, which a compiler may do at some call sites and not at others. PUBLIC,

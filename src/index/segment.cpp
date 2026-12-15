@@ -27,27 +27,6 @@ constexpr std::string_view kMagic = "SEEKRSEG";
 constexpr std::uint32_t kFormatVersion = 1;
 constexpr std::size_t kTermRowBytes = 8 + 8 + 4;  // term offset, postings offset, doc freq
 
-// Reads a segment's sections front to back. take() throws std::runtime_error instead of reading
-// past the end, so a corrupt count or offset is caught before it is used.
-class SectionReader {
- public:
-  explicit SectionReader(std::string_view bytes) : rest_(bytes) {}
-
-  std::size_t remaining() const noexcept { return rest_.size(); }
-
-  std::string_view take(std::uint64_t size) {
-    if (size > rest_.size()) throw std::runtime_error("truncated segment");
-    const std::string_view section = rest_.substr(0, size);
-    rest_.remove_prefix(size);
-    return section;
-  }
-
-  std::uint32_t u32() { return load_u32(take(4).data()); }
-
- private:
-  std::string_view rest_;
-};
-
 }  // namespace
 
 // --- Reading ----------------------------------------------------------------------------------

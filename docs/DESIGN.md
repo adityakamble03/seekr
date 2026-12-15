@@ -1,7 +1,7 @@
 # Seekr design
 
 How Seekr stores its index and evaluates queries, and why. This covers what exists so far
-(milestones M0-M3); later milestones add sections.
+(milestones M0-M4); later milestones add sections.
 
 Contents:
 
@@ -11,8 +11,9 @@ Contents:
 4. [The index directory and commits](#4-the-index-directory-and-commits)
 5. [Merge policy](#5-merge-policy)
 6. [Query evaluation](#6-query-evaluation)
-7. [Measurements](#7-measurements)
-8. [Limitations](#8-limitations)
+7. [Vector index (HNSW)](#7-vector-index-hnsw)
+8. [Lexical search measurements](#8-lexical-search-measurements)
+9. [Limitations](#9-limitations)
 
 ## 1. Overview
 
@@ -295,7 +296,106 @@ document's score is <= threshold too, and it could not have entered the top k. T
 the bounds by only about 3 * 10^-6 for an 8-term query. It is needed in practice, not just in
 theory: with the margin removed, the randomized tests that compare WAND with exhaustive search fail.
 
-## 7. Measurements
+## 7. Vector index (HNSW)
+
+`HnswIndex` finds the vectors most similar to a query vector, for semantic search. Comparing the
+query with every vector is exact but O(N * dim). HNSW (Malkov and Yashunin, 2016) gives up a
+little accuracy for far fewer comparisons.
+
+**The graph.** Every vector is a node, linked to some of the vectors near it. A search starts at
+a fixed node and repeatedly moves to nodes closer to the query. So that it needn't cross the whole
+graph in small steps, the nodes are also arranged in layers, like a skip list: all are on layer 0,
+about 1 in M also on layer 1, 1 in M^2 on layer 2, and so on. The search finds the closest node on
+each upper layer, which is sparse and quickly crossed, and goes down from there. On layer 0 it
+keeps the `ef` best nodes found so far, and stops when the closest node it hasn't expanded yet is
+worse than all of them.
+
+**Choosing links.** A new node is linked to M nodes on each of its layers, picked from the
+`ef_construction` closest by the paper's heuristic (Algorithm 4): a candidate is taken only if it
+is closer to the new node than to every neighbour already taken. Linking to simply the M closest
+fails on clustered data: they may all be in one cluster and link to each other, and no link leads
+out. A test builds far-apart clusters and checks that every one can be reached. Links go both
+ways. A node that ends up with too many (more than 2M on layer 0, M above) keeps the best, chosen by
+the same heuristic.
+
+**Similarity.** Vectors are normalized when added, so cosine similarity is the inner product, and
+ranking by it is the same as ranking by Euclidean distance. The kernel has a scalar version and an
+AVX2 + FMA version (CMake option `SEEKR_AVX2`, on by default on x86-64). The processor is checked
+at run time, so one binary runs everywhere. The scalar version can't be vectorized by the compiler
+on its own: that would reorder float additions, which changes the result. The two therefore differ
+in the last bits, and a graph built with one is not byte-for-byte the graph built with the other.
+
+**Memory layout.** Layer 0 is a single array with 2M + 1 slots per node (the number of links, then
+the links), so reaching a node's links takes one multiplication and no pointer. Only 1 in M nodes
+has links above it, and each of those has an array of its own. Vectors are in one array too.
+
+**Layers without shared state.** A node's top layer is computed from a hash of (seed, node
+number), not from the next output of a random generator. The layers are then the same whatever
+the number of threads or their timing, and a single-threaded build always gives identical bytes.
+
+### Concurrent inserts
+
+`add(vectors, threads)` lets several threads insert at once, each taking the next vector. All
+containers are resized before the threads start, so only links and the entry point are shared:
+
+- each node's links are guarded by one of 1,024 mutexes, picked by the node's number;
+- the entry point has a mutex of its own.
+
+A thread holds at most one link mutex at a time, so there is no order to get wrong and no deadlock.
+It copies a node's links under the lock and computes distances after releasing it. hnswlib instead
+holds the new node's lock for the whole insertion. That is simpler to reason about, but needs
+an argument for why two such locks never wait for each other.
+
+Not holding it has one consequence. Once a new node is linked on an upper layer, other threads
+can find it and link to it on the layers below, before it has chosen its own links there. So the
+search for a node's neighbours may return the node itself, which is dropped, and a link may already
+exist when it is added, so `add_links` merges and skips duplicates. A test with 12 threads racing
+on 300 tiny graphs covers both. CI runs all tests under ThreadSanitizer.
+
+The graph of a multi-threaded build depends on timing. Its recall is as good; only which few
+neighbours are missed varies.
+
+### File format
+
+| Section | Bytes                | Contents                                                       |
+|---------|----------------------|----------------------------------------------------------------|
+| header  | 40                   | `SEEKRHNS`, u32 version (1), u32 dim, u32 M, u32 ef_construction, u64 seed, u32 count, u32 entry node |
+| levels  | count                | each node's top layer, one byte                                |
+| links   | varies               | per node, per layer from 0 up: u32 number of links, then the linked nodes as u32 |
+| vectors | 4 * dim * count      | the normalized vectors, float32                                |
+
+Loading checks everything a search relies on: the entry node is on the top layer, every link leads
+to a node on the same layer, no node has too many links, and every vector has length 1. Tests
+corrupt bytes at random and truncate the file at every length, as for segments. The file is read
+into memory, not mapped. Links take a varying number of slots in the file and a fixed number in
+memory, where the index can also grow.
+
+### Recall and speed
+
+`build/release/bench/hnsw_bench` on 20,000 synthetic clustered vectors of 384 dimensions (200
+clusters, M = 16, ef_construction = 200), same machine as section 8, searches on one thread:
+
+| ef           | recall@10 | Time per query |
+|--------------|----------:|---------------:|
+| 10           |     0.896 |          60 us |
+| 20           |     0.975 |          95 us |
+| 50           |     0.998 |         166 us |
+| 100          |     0.999 |         283 us |
+| exact search |     1.000 |       1,288 us |
+
+| Build threads | Time (median of 3) | Speedup |
+|---------------|-------------------:|--------:|
+| 1             |             12.5 s |    1.0x |
+| 4             |             2.92 s |    4.3x |
+| 8             |             1.71 s |    7.3x |
+| 16            |             1.21 s |   10.3x |
+
+The processor has 8 cores with 2 threads each. The 4-thread build was slightly more than 4 times
+as fast in every run. The larger total L2 cache of 4 cores is a likely reason, but this wasn't
+confirmed. One dot product of 384 dimensions takes 419 ns with the scalar kernel and 34 ns with
+AVX2, 12 times less.
+
+## 8. Lexical search measurements
 
 Setup: AMD Ryzen 7 7840HS, WSL2 Ubuntu 24.04, GCC 13.3 Release (-O3). Single thread pinned to one
 core, index files in the page cache. Times are the best of 5 runs, averaged over all of a corpus's
@@ -375,7 +475,7 @@ SciFact retrieval quality is unchanged from the in-memory index of M2: nDCG@10 0
 Recall@100 0.9287 for all three algorithms, whether the index is one segment, 8, or 52 batches
 merged down to 7.
 
-## 8. Limitations
+## 9. Limitations
 
 - **No deletions or updates.** Supporting them would take a per-segment bitmap of deleted
   documents, and merges that drop them.
@@ -389,3 +489,6 @@ merged down to 7.
   StreamVByte) would decode several times faster, and is the next lever.
 - **No MaxScore.** For long queries and large k, MaxScore (which Lucene now prefers for
   disjunctions) would likely beat both WANDs.
+- **The vector index has no deletions either**, and it must fit in memory: vectors are stored as
+  full float32 values. Quantizing them (int8, or product quantization) would take 4 to 30 times
+  less, for some recall.

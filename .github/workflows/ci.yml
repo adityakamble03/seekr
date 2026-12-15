@@ -36,8 +36,12 @@ jobs:
         run: ctest --preset release
 
   sanitizers:
-    name: sanitizers (clang++, ASan + UBSan)
+    name: sanitizers (clang++, ${{ matrix.preset }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [asan, tsan]  # ASan + UBSan, and TSan: they can't be combined
     env:
       CXX: clang++
     steps:
@@ -45,17 +49,17 @@ jobs:
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       # Some runner kernels randomise mmap addresses with 32 bits of entropy,
-      # which can land allocations where ASan's shadow memory must live and make
+      # which can land allocations where a sanitizer's shadow memory must live and make
       # instrumented binaries crash at start-up (a known GitHub runner issue).
       # 28 bits is the long-standing default and is safe.
-      - name: Reduce mmap randomisation for ASan
+      - name: Reduce mmap randomisation for the sanitizers
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Configure
-        run: cmake --preset asan -DSEEKR_WERROR=ON
+        run: cmake --preset ${{ matrix.preset }} -DSEEKR_WERROR=ON
       - name: Build
-        run: cmake --build --preset asan
+        run: cmake --build --preset ${{ matrix.preset }}
       - name: Test
-        run: ctest --preset asan
+        run: ctest --preset ${{ matrix.preset }}
 
   format:
     name: clang-format
