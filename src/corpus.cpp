@@ -1,5 +1,11 @@
 #include "seekr/corpus.hpp"
 
+#include <cstddef>
+#include <exception>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
@@ -36,6 +42,23 @@ CorpusDocument parse_corpus_line(std::string_view line) {
     document.title = string_field(json, "title");
   }
   return document;
+}
+
+void for_each_document(const std::filesystem::path& path,
+                       const std::function<void(CorpusDocument)>& visit) {
+  std::ifstream in(path);
+  if (!in) throw std::runtime_error("cannot open " + path.string());
+  std::string line;
+  for (std::size_t line_number = 1; std::getline(in, line); ++line_number) {
+    if (line.ends_with('\r')) line.pop_back();  // a file with Windows line endings
+    if (line.empty()) continue;
+    try {
+      visit(parse_corpus_line(line));
+    } catch (const std::exception& error) {
+      throw std::runtime_error(std::format("{}:{}: {}", path.string(), line_number, error.what()));
+    }
+  }
+  if (in.bad()) throw std::runtime_error("error reading " + path.string());
 }
 
 std::string searchable_text(const CorpusDocument& document) {

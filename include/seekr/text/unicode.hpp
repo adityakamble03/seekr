@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace seekr::text {
@@ -20,6 +21,9 @@ struct Utf8Decode {
 // values above U+10FFFF. Consuming exactly one byte means a caller always makes progress and
 // resynchronises at the next byte, whatever the input.
 Utf8Decode decode_utf8(std::string_view bytes) noexcept;
+
+// Appends the UTF-8 encoding of `cp`, which must be a valid code point (not a surrogate).
+void append_utf8(char32_t cp, std::string& out);
 
 // Returns the lowercase ASCII spelling of a non-ASCII code point, or "" if there is none:
 //   - Latin letters with diacritics: 'é' -> "e", 'Ł' -> "l"; and multi-letter ones: 'ß' -> "ss",

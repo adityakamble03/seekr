@@ -61,6 +61,28 @@ jobs:
       - name: Test
         run: ctest --preset ${{ matrix.preset }}
 
+  # The embedding model in C++, compared with the reference vectors from Python.
+  onnx:
+    name: build (g++, Release, ONNX Runtime)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Cache the model
+        uses: actions/cache@v4
+        with:
+          path: data/model
+          key: model-${{ hashFiles('scripts/get_data.py') }}
+      - name: Download the model
+        run: python3 scripts/get_data.py model
+      - name: Configure
+        run: cmake --preset release -DSEEKR_WERROR=ON -DSEEKR_ONNX=ON
+      - name: Build
+        run: cmake --build --preset release
+      - name: Test
+        run: ctest --preset release
+
   format:
     name: clang-format
     runs-on: ubuntu-24.04

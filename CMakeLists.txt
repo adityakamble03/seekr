@@ -23,6 +23,8 @@ else()
   set(seekr_is_x86 OFF)
 endif()
 option(SEEKR_AVX2 "Compile the AVX2 version of the vector distance" ${seekr_is_x86})
+# Off by default: everything except embedding text in C++ works without it.
+option(SEEKR_ONNX "Run the embedding model in C++ with ONNX Runtime (downloads it)" OFF)
 
 # All flags below use GCC/Clang syntax. Seekr targets Linux only (it will use
 # POSIX mmap), so MSVC is rejected up front instead of failing on odd flags.
@@ -81,13 +83,36 @@ FetchContent_Declare(nlohmann_json
 set(JSON_ImplicitConversions OFF)
 FetchContent_MakeAvailable(nlohmann_json)
 
+# ONNX Runtime runs the embedding model. A build from source takes very long, so this takes the
+# official prebuilt library, which comes without CMakeLists.txt.
+if(SEEKR_ONNX)
+  if(seekr_is_x86)
+    set(onnx_arch x64)
+    set(onnx_sha256 bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503)
+  else()
+    set(onnx_arch aarch64)
+    set(onnx_sha256 81a46251dd90da4122f4b9ceb4433f836fbc79ee1eddffca7c09033af81a1939)
+  endif()
+  FetchContent_Declare(onnxruntime
+    URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-${onnx_arch}-1.32.0.tgz
+    URL_HASH SHA256=${onnx_sha256})
+  FetchContent_MakeAvailable(onnxruntime)
+  add_library(onnxruntime SHARED IMPORTED)
+  set_target_properties(onnxruntime PROPERTIES
+    IMPORTED_LOCATION ${onnxruntime_SOURCE_DIR}/lib/libonnxruntime.so.1
+    INTERFACE_INCLUDE_DIRECTORIES ${onnxruntime_SOURCE_DIR}/include)
+endif()
+
 find_package(Threads REQUIRED)  # std::async and std::mutex need pthreads on some systems
 
 # --- Library -----------------------------------------------------------------
 add_library(seekr STATIC
   src/corpus.cpp
+  src/dense/bert_tokenizer.cpp
   src/dense/distance.cpp
+  src/dense/embedder.cpp
   src/dense/hnsw.cpp
+  src/dense/vector_file.cpp
   src/index/file_io.cpp
   src/index/index.cpp
   src/index/inverted_index.cpp
@@ -110,6 +135,10 @@ if(SEEKR_AVX2)
   # Only this file: the rest of the library must run on any x86-64 processor.
   set_source_files_properties(src/dense/distance_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
   target_compile_definitions(seekr PUBLIC SEEKR_AVX2)
+endif()
+if(SEEKR_ONNX)
+  target_compile_definitions(seekr PRIVATE SEEKR_ONNX)
+  target_link_libraries(seekr PRIVATE onnxruntime)
 endif()
 # Every search algorithm must give bit-identical scores (docs/DESIGN.md, section 6), so a score
 # must be computed the same way wherever bm25.hpp's inline code ends up. Forbid fusing a * b + c

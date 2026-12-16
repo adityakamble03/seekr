@@ -23,7 +23,7 @@ reproduce them.
 | M2 | In-memory inverted index, BM25, AND/OR queries, CLI | done |
 | M3 | On-disk compressed segments, mmap, merging, WAND and Block-Max WAND | done |
 | M4 | HNSW from scratch: AVX2 kernels, concurrent build, serialization | done |
-| M5 | Dense embeddings | planned |
+| M5 | Dense embeddings: sentence-transformers offline, or ONNX Runtime with a from-scratch tokenizer | done |
 | M6 | Hybrid retrieval (RRF, weighted fusion) | planned |
 | M7 | Evaluation (BEIR) and benchmarks | planned |
 | M8 | HTTP server, Docker | planned |
@@ -75,6 +75,27 @@ separated by tabs. Options:
 | `--k1 X`, `--b X` | BM25 term-frequency saturation and length normalization | 0.9, 0.4 |
 | `--algorithm exhaustive\|wand\|bmw` | how an `or` query finds its top k: score every match, WAND, or Block-Max WAND. All three return identical results | `wand` |
 
+### Embeddings
+
+Semantic search uses sentence embeddings from all-MiniLM-L6-v2. Compute them with Python (on a GPU
+if there is one):
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r scripts/requirements.txt
+python3 scripts/get_data.py scifact   # BEIR datasets, into data/
+.venv/bin/python scripts/embed.py data/scifact/corpus.jsonl data/scifact/corpus.f32
+```
+
+or without Python packages, in C++ with ONNX Runtime:
+
+```sh
+cmake --preset release -DSEEKR_ONNX=ON && cmake --build --preset release
+python3 scripts/get_data.py model     # the model in ONNX format, into data/model/
+build/release/tools/seekr-embed data/scifact/corpus.jsonl data/scifact/corpus.f32 --model data/model
+```
+
+Both give the [same vectors](docs/DESIGN.md#8-embeddings).
+
 ## Benchmarks
 
 ```sh
@@ -85,7 +106,7 @@ build/release/bench/hnsw_bench    # vector search
 `seekr_bench` compares exhaustive scoring, WAND and Block-Max WAND on a synthetic
 200,000-document corpus (and checks that they agree), and measures posting
 list decoding. Measurements on BEIR corpora are in
-[docs/DESIGN.md](docs/DESIGN.md#8-lexical-search-measurements): at k = 10, WAND is 1.6x
+[docs/DESIGN.md](docs/DESIGN.md#9-lexical-search-measurements): at k = 10, WAND is 1.6x
 faster than exhaustive scoring on FiQA and 1.7x on TREC-COVID, with identical
 results.
 

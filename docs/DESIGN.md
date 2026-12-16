@@ -1,7 +1,7 @@
 # Seekr design
 
 How Seekr stores its index and evaluates queries, and why. This covers what exists so far
-(milestones M0-M4); later milestones add sections.
+(milestones M0-M5); later milestones add sections.
 
 Contents:
 
@@ -12,8 +12,9 @@ Contents:
 5. [Merge policy](#5-merge-policy)
 6. [Query evaluation](#6-query-evaluation)
 7. [Vector index (HNSW)](#7-vector-index-hnsw)
-8. [Lexical search measurements](#8-lexical-search-measurements)
-9. [Limitations](#9-limitations)
+8. [Embeddings](#8-embeddings)
+9. [Lexical search measurements](#9-lexical-search-measurements)
+10. [Limitations](#10-limitations)
 
 ## 1. Overview
 
@@ -329,6 +330,11 @@ in the last bits, and a graph built with one is not byte-for-byte the graph buil
 the links), so reaching a node's links takes one multiplication and no pointer. Only 1 in M nodes
 has links above it, and each of those has an array of its own. Vectors are in one array too.
 
+**Prefetching.** The vectors a search visits are all over memory, so most comparisons wait for a
+cache miss. When a node is expanded, the vectors of all its neighbours are requested first and
+compared afterwards, so the waits overlap. On the 57,638 embeddings of FiQA this made searches
+about 25% faster. Prefetching more than the start of each vector didn't help further.
+
 **Layers without shared state.** A node's top layer is computed from a hash of (seed, node
 number), not from the next output of a random generator. The layers are then the same whatever
 the number of threads or their timing, and a single-threaded build always gives identical bytes.
@@ -373,7 +379,7 @@ memory, where the index can also grow.
 ### Recall and speed
 
 `build/release/bench/hnsw_bench` on 20,000 synthetic clustered vectors of 384 dimensions (200
-clusters, M = 16, ef_construction = 200), same machine as section 8, searches on one thread:
+clusters, M = 16, ef_construction = 200), same machine as section 9, searches on one thread:
 
 | ef           | recall@10 | Time per query |
 |--------------|----------:|---------------:|
@@ -395,7 +401,46 @@ as fast in every run. The larger total L2 cache of 4 cores is a likely reason, b
 confirmed. One dot product of 384 dimensions takes 419 ns with the scalar kernel and 34 ns with
 AVX2, 12 times less.
 
-## 8. Lexical search measurements
+## 8. Embeddings
+
+Semantic search needs every document and query as a vector. Seekr uses
+[all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2): 384 dimensions,
+reads the first 256 tokens of a text, and is small enough to embed a query on a CPU in a few
+milliseconds. Documents are embedded as "title text", the same string BM25 indexes.
+
+There are two ways to run it, and they give the same vectors:
+
+- **`scripts/embed.py`** (default) uses sentence-transformers, on a GPU if there is one. The model
+  revision and every package are pinned.
+- **`seekr-embed`** and the `Embedder` class run it in C++ with ONNX Runtime, for a server that
+  embeds queries without Python. ONNX Runtime is a large dependency that only this needs, so it is
+  behind the CMake option `SEEKR_ONNX`, off by default.
+
+**Vector files.** Both write a `.f32` file: a 32-byte header, then float32 rows in the order of the
+corpus's lines (`embed.py` documents the layout). The header holds a hash of the document ids in
+order. Vectors carry no ids, so a file made from another version of the corpus would load fine and
+silently give every document the wrong vector. Comparing hashes catches that.
+
+**The tokenizer** is written from scratch (`BertTokenizer`): normalize the text, split it into
+words, then split each word greedily into the longest pieces in the model's vocabulary
+(WordPiece). What normalization does to each character (lower case, accents removed) comes from a
+table that `scripts/gen_bert_unicode.py` generates by asking the reference implementation about every
+Unicode code point. The table is therefore exact whichever Unicode version the reference uses.
+
+**After the network**, the token vectors are averaged into one, as the model was trained, and
+normalized.
+
+How the two were compared:
+- all 1,112,064 code points normalize as in the reference: a unit test compares checksums;
+- token ids are equal on 60,000 random strings mixing scripts, accents, emoji, control characters
+  and over-long words;
+- on the 16,573 documents and queries of SciFact (all), NFCorpus (documents) and FiQA (queries), no
+  component of any vector differs by more than 3 * 10^-7.
+
+The one known difference is deliberate. If a text literally contains a special token such as
+`[SEP]`, the reference turns it into that token, and Seekr splits it like other text.
+
+## 9. Lexical search measurements
 
 Setup: AMD Ryzen 7 7840HS, WSL2 Ubuntu 24.04, GCC 13.3 Release (-O3). Single thread pinned to one
 core, index files in the page cache. Times are the best of 5 runs, averaged over all of a corpus's
@@ -475,7 +520,7 @@ SciFact retrieval quality is unchanged from the in-memory index of M2: nDCG@10 0
 Recall@100 0.9287 for all three algorithms, whether the index is one segment, 8, or 52 batches
 merged down to 7.
 
-## 9. Limitations
+## 10. Limitations
 
 - **No deletions or updates.** Supporting them would take a per-segment bitmap of deleted
   documents, and merges that drop them.

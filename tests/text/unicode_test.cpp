@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
 #include <string_view>
 
 namespace seekr::text {
@@ -75,6 +76,18 @@ TEST(DecodeUtf8, RejectsSurrogates) {
 TEST(DecodeUtf8, RejectsCodePointsAboveUnicodeRange) {
   expect_malformed("\xF4\x90\x80\x80");  // U+110000
   expect_malformed("\xF5\x80\x80\x80");
+}
+
+TEST(AppendUtf8, RoundTripsEveryCodePoint) {
+  std::string bytes;
+  for (char32_t cp = 0; cp <= 0x10FFFF; ++cp) {
+    if (cp >= 0xD800 && cp <= 0xDFFF) continue;  // surrogates have no encoding
+    bytes.clear();
+    append_utf8(cp, bytes);
+    const Utf8Decode decoded = decode_utf8(bytes);
+    ASSERT_EQ(decoded.code_point, cp);
+    ASSERT_EQ(decoded.length, bytes.size());
+  }
 }
 
 TEST(FoldToAscii, FoldsLatinLettersWithDiacritics) {

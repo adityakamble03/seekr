@@ -1,5 +1,6 @@
-# End-to-end test of seekr-index and seekr-search, run by CTest as a CMake script:
-#   cmake -DSEEKR_INDEX=... -DSEEKR_SEARCH=... -DCORPUS=... -DWORK_DIR=... -P cli_test.cmake
+# End-to-end test of the command-line tools, run by CTest as a CMake script:
+#   cmake -DSEEKR_INDEX=... -DSEEKR_SEARCH=... -DSEEKR_EMBED=... -DCORPUS=... -DWORK_DIR=...
+#         -P cli_test.cmake
 # It checks exit codes, the ranked ids printed and the error messages. Score values are only
 # checked for format here; the unit tests check them.
 #
@@ -123,6 +124,12 @@ file(WRITE "${WORK_DIR}/bad.jsonl" "{\"_id\": \"a\", \"text\": \"ok\"}\n{\"_id\"
 expect_error(1 "bad\\.jsonl:2: invalid JSON" "${SEEKR_INDEX}" "${WORK_DIR}/bad.jsonl" "${WORK_DIR}/bad")
 file(WRITE "${WORK_DIR}/no_id.jsonl" "{\"text\": \"no id\"}\n")
 expect_error(1 "no_id\\.jsonl:1: missing \"_id\"" "${SEEKR_INDEX}" "${WORK_DIR}/no_id.jsonl" "${WORK_DIR}/no_id")
+
+expect_error(2 "expected an input and an output file" "${SEEKR_EMBED}" "${CORPUS}")
+expect_error(2 "--model is required" "${SEEKR_EMBED}" "${CORPUS}" "${WORK_DIR}/x.f32")
+expect_error(2 "--threads must be at least 1" "${SEEKR_EMBED}" "${CORPUS}" "${WORK_DIR}/x.f32" --model x --threads 0)
+# Fails with or without ONNX Runtime in the build, for different reasons.
+expect_error(1 "seekr-embed: " "${SEEKR_EMBED}" "${CORPUS}" "${WORK_DIR}/x.f32" --model "${WORK_DIR}/missing")
 
 expect_error(2 "usage: seekr-search" "${SEEKR_SEARCH}")
 expect_error(2 "expected an index directory and a query" "${SEEKR_SEARCH}" "${WORK_DIR}/index")

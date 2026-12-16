@@ -13,11 +13,8 @@
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <iostream>
 #include <span>
-#include <stdexcept>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -66,28 +63,15 @@ int run(std::span<char* const> args) {
   const Arguments arguments = parse_arguments(args);
   const auto start = std::chrono::steady_clock::now();
 
-  std::ifstream corpus(arguments.corpus_path);
-  if (!corpus) throw std::runtime_error("cannot open " + arguments.corpus_path.string());
   seekr::index::Index index = seekr::index::Index::create(arguments.out_dir);
-
   seekr::index::InvertedIndex batch;
-  std::string line;
-  for (std::size_t line_number = 1; std::getline(corpus, line); ++line_number) {
-    if (line.ends_with('\r')) line.pop_back();  // a file with Windows line endings
-    if (line.empty()) continue;
-    try {
-      seekr::CorpusDocument document = seekr::parse_corpus_line(line);
-      batch.add_document(std::move(document.id), seekr::searchable_text(document));
-    } catch (const std::exception& error) {
-      throw std::runtime_error(
-          std::format("{}:{}: {}", arguments.corpus_path.string(), line_number, error.what()));
-    }
+  seekr::for_each_document(arguments.corpus_path, [&](seekr::CorpusDocument document) {
+    batch.add_document(std::move(document.id), seekr::searchable_text(document));
     if (batch.num_docs() == arguments.segment_docs) {
       index.add(batch);
       batch = seekr::index::InvertedIndex();
     }
-  }
-  if (corpus.bad()) throw std::runtime_error("error reading " + arguments.corpus_path.string());
+  });
   index.add(batch);
   const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
 

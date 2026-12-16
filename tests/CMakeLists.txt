@@ -16,8 +16,11 @@ FetchContent_MakeAvailable(googletest)
 # One test binary for the whole project: each module adds its *_test.cpp here.
 add_executable(seekr_tests
   corpus_test.cpp
+  dense/bert_tokenizer_test.cpp
   dense/distance_test.cpp
+  dense/embedder_test.cpp
   dense/hnsw_test.cpp
+  dense/vector_file_test.cpp
   index/encoding_test.cpp
   index/file_io_test.cpp
   index/index_test.cpp
@@ -36,7 +39,10 @@ target_link_libraries(seekr_tests PRIVATE seekr seekr_warnings GTest::gtest_main
 target_compile_definitions(seekr_tests PRIVATE
   SEEKR_EXPECTED_VERSION="${PROJECT_VERSION}"
   # Absolute path to tests/data, so tests find their files whatever directory ctest runs in.
-  SEEKR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+  SEEKR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+  # Where scripts/get_data.py puts the embedding model. Tests that need it are skipped without it.
+  SEEKR_TEST_MODEL_DIR="${PROJECT_SOURCE_DIR}/data/model"
+  $<$<BOOL:${SEEKR_ONNX}>:SEEKR_ONNX>)
 
 # After each build, runs the binary to list its TEST()s and registers each one
 # with CTest, so `ctest` reports, times and filters individual test cases.
@@ -48,6 +54,7 @@ add_test(NAME cli
   COMMAND ${CMAKE_COMMAND}
     -DSEEKR_INDEX=$<TARGET_FILE:seekr-index>
     -DSEEKR_SEARCH=$<TARGET_FILE:seekr-search>
+    -DSEEKR_EMBED=$<TARGET_FILE:seekr-embed>
     -DCORPUS=${CMAKE_CURRENT_SOURCE_DIR}/data/tiny_corpus.jsonl
     -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)

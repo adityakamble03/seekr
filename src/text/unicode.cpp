@@ -4,6 +4,7 @@
 #include <array>
 #include <cassert>
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace seekr::text {
@@ -49,6 +50,28 @@ Utf8Decode decode_utf8(std::string_view bytes) noexcept {
   if (code_point >= 0xD800 && code_point <= 0xDFFF) return kMalformed;  // UTF-16 surrogate
   if (code_point > 0x10FFFF) return kMalformed;                         // beyond Unicode
   return {code_point, length};
+}
+
+void append_utf8(char32_t cp, std::string& out) {
+  // The low 6 bits, after dropping `shift` bits, in a continuation byte.
+  const auto continuation = [cp](int shift) {
+    return static_cast<char>(0x80u | ((cp >> shift) & 0x3Fu));
+  };
+  if (cp < 0x80) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp < 0x800) {
+    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+    out.push_back(continuation(0));
+  } else if (cp < 0x10000) {
+    out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+    out.push_back(continuation(6));
+    out.push_back(continuation(0));
+  } else {
+    out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+    out.push_back(continuation(12));
+    out.push_back(continuation(6));
+    out.push_back(continuation(0));
+  }
 }
 
 namespace {

@@ -2,7 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace seekr {
 namespace {
@@ -42,6 +46,38 @@ TEST(ParseCorpusLine, RejectsMalformedLines) {
        }) {
     EXPECT_THROW(parse_corpus_line(line), std::runtime_error) << line;
   }
+}
+
+TEST(ForEachDocument, ReadsAFileAndReportsWhereAnErrorIs) {
+  const std::filesystem::path path = std::filesystem::path(testing::TempDir()) / "corpus.jsonl";
+  const auto write = [&](const std::string& contents) {
+    std::ofstream(path, std::ios::binary) << contents;
+  };
+  std::vector<std::string> ids;
+  const auto visit = [&](const CorpusDocument& document) {
+    if (document.id == "refused") throw std::length_error("too long");
+    ids.push_back(document.id);
+  };
+  const auto error = [&]() -> std::string {
+    try {
+      for_each_document(path, visit);
+    } catch (const std::runtime_error& e) {
+      return e.what();
+    }
+    return "";
+  };
+
+  // A blank line, Windows line endings, and no line break at the end.
+  write("{\"_id\": \"a\", \"text\": \"\"}\r\n\n{\"_id\": \"b\", \"text\": \"\"}");
+  EXPECT_EQ(error(), "");
+  EXPECT_EQ(ids, (std::vector<std::string>{"a", "b"}));
+
+  write("{\"_id\": \"a\", \"text\": \"\"}\n\n{\"_id\": \"b\"}\n");
+  EXPECT_EQ(error(), path.string() + ":3: missing \"text\"");
+  write("{\"_id\": \"refused\", \"text\": \"\"}\n");
+  EXPECT_EQ(error(), path.string() + ":1: too long");
+  std::filesystem::remove(path);
+  EXPECT_EQ(error(), "cannot open " + path.string());
 }
 
 TEST(SearchableText, JoinsTitleAndTextWithASpace) {

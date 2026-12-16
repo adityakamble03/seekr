@@ -3,3 +3,6 @@
 
 # clangd's index cache
 /.cache/
+
+# Downloaded datasets, embeddings and models (scripts/get_data.py, scripts/embed.py)
+/data/

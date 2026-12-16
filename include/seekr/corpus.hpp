@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -17,6 +19,12 @@ struct CorpusDocument {
 // Parses one line. "_id" (non-empty) and "text" must be strings; "title" may be a string, null or
 // absent; other fields are ignored. Throws std::runtime_error otherwise, or if the JSON is invalid.
 CorpusDocument parse_corpus_line(std::string_view line);
+
+// Calls `visit` with every document of a JSONL file, in order. Blank lines are skipped. Throws
+// std::runtime_error, naming the file and the line, if the file can't be read, a line is invalid
+// or `visit` throws. Queries can be read this way too: BEIR gives them the same format.
+void for_each_document(const std::filesystem::path& path,
+                       const std::function<void(CorpusDocument)>& visit);
 
 // The text to index for a document: its title and its text, separated by a space so the last
 // word of one doesn't run into the first word of the other. Pyserini's BM25 baselines on BEIR
