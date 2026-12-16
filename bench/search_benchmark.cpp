@@ -76,7 +76,7 @@ const Corpus& corpus() {
         text += word(pick_word(rng));
         text += ' ';
       }
-      index.add_document(std::to_string(doc), text);
+      index.add_document({std::to_string(doc), "", text});
     }
 
     Corpus built;

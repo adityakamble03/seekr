@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "seekr/corpus.hpp"
 #include "seekr/index/encoding.hpp"
 #include "seekr/index/file_io.hpp"
 #include "seekr/index/inverted_index.hpp"
@@ -24,7 +25,7 @@ namespace seekr::index {
 namespace {
 
 constexpr std::string_view kMagic = "SEEKRSEG";
-constexpr std::uint32_t kFormatVersion = 1;
+constexpr std::uint32_t kFormatVersion = 2;
 constexpr std::size_t kTermRowBytes = 8 + 8 + 4;  // term offset, postings offset, doc freq
 
 }  // namespace
@@ -47,15 +48,23 @@ Segment::Segment(std::shared_ptr<const void> storage, std::string_view bytes)
   // Every size below is computed in 64 bits from 32-bit counts, so it can't overflow, and take()
   // rejects it if the file is too short: no count is trusted before it is checked.
   doc_lengths_ = in.take(4 * std::uint64_t{num_docs_});
-  id_offsets_ = in.take(8 * (std::uint64_t{num_docs_} + 1));
-  for (std::size_t doc = 0; doc <= num_docs_; ++doc) {
-    const std::uint64_t offset = load_u64(id_offsets_.data() + 8 * doc);
-    const std::uint64_t previous = doc == 0 ? 0 : load_u64(id_offsets_.data() + 8 * (doc - 1));
-    if (offset < previous || (doc == 0 && offset != 0)) {
-      throw std::runtime_error("bad external id offsets");
+  const auto take_strings = [&](const char* what) {
+    StringTable table;
+    table.offsets = in.take(8 * (std::uint64_t{num_docs_} + 1));
+    std::uint64_t previous = 0;
+    for (std::size_t doc = 0; doc <= num_docs_; ++doc) {
+      const std::uint64_t offset = load_u64(table.offsets.data() + 8 * doc);
+      if (offset < previous || (doc == 0 && offset != 0)) {
+        throw std::runtime_error(std::format("bad {} offsets", what));
+      }
+      previous = offset;
     }
-  }
-  ids_ = in.take(load_u64(id_offsets_.data() + 8 * num_docs_));
+    table.blob = in.take(previous);
+    return table;
+  };
+  ids_ = take_strings("external id");
+  titles_ = take_strings("title");
+  texts_ = take_strings("text");
 
   term_rows_ = in.take(kTermRowBytes * (std::uint64_t{num_terms_} + 1));
   // Terms and posting lists are never empty, so both offsets strictly increase.
@@ -99,10 +108,10 @@ Segment Segment::from_bytes(std::string bytes) {
   return Segment(owned, *owned);
 }
 
-std::string_view Segment::external_id(DocId doc) const noexcept {
-  const std::uint64_t begin = load_u64(id_offsets_.data() + 8 * std::size_t{doc});
-  const std::uint64_t end = load_u64(id_offsets_.data() + 8 * (std::size_t{doc} + 1));
-  return ids_.substr(begin, end - begin);
+std::string_view Segment::StringTable::operator[](std::size_t i) const noexcept {
+  const std::uint64_t begin = load_u64(offsets.data() + 8 * i);
+  const std::uint64_t end = load_u64(offsets.data() + 8 * (i + 1));
+  return blob.substr(begin, end - begin);
 }
 
 std::uint32_t Segment::doc_length(DocId doc) const noexcept {
@@ -147,12 +156,25 @@ std::optional<EncodedPostings> Segment::find(std::string_view term) const {
 
 // --- Writing ----------------------------------------------------------------------------------
 
-void SegmentWriter::add_document(std::string_view external_id, std::uint32_t length) {
+void SegmentWriter::StringTableWriter::add(std::string_view string) {
+  blob.append(string);
+  ends.push_back(blob.size());
+}
+
+void SegmentWriter::StringTableWriter::write(std::string& out) const {
+  put_u64(out, 0);
+  for (const std::uint64_t end : ends) put_u64(out, end);
+  out += blob;
+}
+
+void SegmentWriter::add_document(std::string_view external_id, std::string_view title,
+                                 std::string_view text, std::uint32_t length) {
   if (num_terms_ > 0) throw std::invalid_argument("documents must be added before terms");
   if (lengths_.size() >= kMaxDocs) throw std::length_error("too many documents for a segment");
   lengths_.push_back(length);
-  ids_.append(external_id);
-  id_ends_.push_back(ids_.size());
+  ids_.add(external_id);
+  titles_.add(title);
+  texts_.add(text);
 }
 
 void SegmentWriter::add_term(std::string_view term, std::span<const DocId> docs,
@@ -185,9 +207,9 @@ std::string SegmentWriter::finish() const {
   put_u32(out, static_cast<std::uint32_t>(lengths_.size()));  // both checked when added
   put_u32(out, static_cast<std::uint32_t>(num_terms_));
   for (const std::uint32_t length : lengths_) put_u32(out, length);
-  put_u64(out, 0);
-  for (const std::uint64_t end : id_ends_) put_u64(out, end);
-  out += ids_;
+  ids_.write(out);
+  titles_.write(out);
+  texts_.write(out);
   out += term_rows_;
   // A closing row, so that term i's bytes always run from row i's offsets to row i + 1's.
   put_u64(out, terms_.size());
@@ -201,7 +223,8 @@ std::string SegmentWriter::finish() const {
 std::string build_segment(const InvertedIndex& index) {
   SegmentWriter writer;
   for (DocId doc = 0; doc < index.num_docs(); ++doc) {
-    writer.add_document(index.external_id(doc), index.doc_length(doc));
+    const CorpusDocument& document = index.document(doc);
+    writer.add_document(document.id, document.title, document.text, index.doc_length(doc));
   }
   // The dictionary is a hash map, in no particular order; the segment needs its terms sorted.
   std::vector<const TermDictionary::value_type*> terms;
@@ -222,7 +245,8 @@ std::string merge_segments(std::span<const Segment> segments) {
   SegmentWriter writer;
   for (const Segment& segment : segments) {
     for (DocId doc = 0; doc < segment.num_docs(); ++doc) {
-      writer.add_document(segment.external_id(doc), segment.doc_length(doc));
+      writer.add_document(segment.external_id(doc), segment.title(doc), segment.text(doc),
+                          segment.doc_length(doc));
     }
   }
 
@@ -259,10 +283,10 @@ std::string merge_segments(std::span<const Segment> segments) {
   return writer.finish();
 }
 
-std::string_view external_id(std::span<const Segment> segments, DocId doc) {
+SegmentDoc find_document(std::span<const Segment> segments, DocId doc) {
   std::size_t local = doc;
   for (const Segment& segment : segments) {
-    if (local < segment.num_docs()) return segment.external_id(static_cast<DocId>(local));
+    if (local < segment.num_docs()) return {segment, static_cast<DocId>(local)};
     local -= segment.num_docs();
   }
   throw std::out_of_range(std::format("no document {}", doc));

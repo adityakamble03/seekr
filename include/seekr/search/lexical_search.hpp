@@ -42,7 +42,7 @@ struct SearchOptions {
 };
 
 // The k best documents for `query` by BM25, best first, equal scores to the lower DocId. DocIds
-// number the segments' documents consecutively (see index::external_id()).
+// number the segments' documents consecutively (see index::find_document()).
 //
 // The query goes through the same text::analyze() as the documents. A term the query repeats
 // counts once per repetition (as in Lucene, where "cat cat" is two clauses). A term no document

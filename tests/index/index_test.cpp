@@ -39,7 +39,8 @@ std::set<std::string> files_in(const std::filesystem::path& dir) {
 InvertedIndex batch(std::size_t num_docs, const std::string& prefix) {
   InvertedIndex documents;
   for (std::size_t i = 0; i < num_docs; ++i) {
-    documents.add_document(prefix + std::to_string(i), "word" + std::to_string(i % 7) + " shared");
+    documents.add_document(
+        {prefix + std::to_string(i), "", "word" + std::to_string(i % 7) + " shared"});
   }
   return documents;
 }
@@ -53,7 +54,8 @@ Counts doc_counts(const Index& index) {
 std::vector<std::string> all_ids(const Index& index) {
   std::vector<std::string> ids;
   for (DocId doc = 0; doc < index.num_docs(); ++doc) {
-    ids.emplace_back(external_id(index.segments(), doc));
+    const SegmentDoc found = find_document(index.segments(), doc);
+    ids.emplace_back(found.segment.external_id(found.doc));
   }
   return ids;
 }

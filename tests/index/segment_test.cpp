@@ -20,9 +20,9 @@ namespace {
 
 InvertedIndex make_index() {
   InvertedIndex index;
-  index.add_document("doc-α", "The quick brown fox jumps over the lazy dog");
-  index.add_document("", "");  // an empty id and an empty document are both allowed
-  index.add_document("42", "Quick foxes, lazy dogs: the fox and the dog");
+  index.add_document({"doc-α", "The quick brown fox", "jumps over the lazy dog"});
+  index.add_document({"", "", ""});  // an empty id and an empty document are both allowed
+  index.add_document({"42", "", "Quick foxes, lazy dogs: the fox and the dog"});
   return index;
 }
 
@@ -30,7 +30,7 @@ InvertedIndex make_index() {
 InvertedIndex index_of(const std::vector<std::string>& texts, const std::string& prefix = "d") {
   InvertedIndex index;
   for (std::size_t i = 0; i < texts.size(); ++i) {
-    index.add_document(prefix + std::to_string(i), texts[i]);
+    index.add_document({prefix + std::to_string(i), "", texts[i]});
   }
   return index;
 }
@@ -48,7 +48,9 @@ PostingList decode(const EncodedPostings& postings) {
 void expect_same(const Segment& segment, const InvertedIndex& index) {
   ASSERT_EQ(segment.num_docs(), index.num_docs());
   for (DocId doc = 0; doc < index.num_docs(); ++doc) {
-    EXPECT_EQ(segment.external_id(doc), index.external_id(doc));
+    EXPECT_EQ(segment.external_id(doc), index.document(doc).id);
+    EXPECT_EQ(segment.title(doc), index.document(doc).title);
+    EXPECT_EQ(segment.text(doc), index.document(doc).text);
     EXPECT_EQ(segment.doc_length(doc), index.doc_length(doc));
   }
   EXPECT_EQ(segment.total_length(), index.total_length());
@@ -98,21 +100,15 @@ TEST(Segment, AnEmptyIndexGivesAnEmptySegment) {
 }
 
 TEST(Segment, StartsWithTheMagicNumberAndVersion) {
-  // The whole empty segment: header, one id offset (0) and the closing term row (zeros).
+  // The whole empty segment: header, one offset (0) each for ids, titles and texts, and the
+  // closing term row (zeros).
   EXPECT_EQ(build_segment(InvertedIndex{}),
-            std::string("SEEKRSEG\x01\0\0\0", 12) + std::string(4 + 4 + 8 + 20, '\0'));
+            std::string("SEEKRSEG\x02\0\0\0", 12) + std::string(4 + 4 + 3 * 8 + 20, '\0'));
 }
 
 TEST(Segment, SameContentsGiveTheSameBytes) {
   const std::vector<std::string> texts{"b a c", "c c d", "a e"};
   EXPECT_EQ(build_segment(index_of(texts)), build_segment(index_of(texts)));
-  // An index whose hash map was filled in a different order (terms first seen in another
-  // order) but with the same contents.
-  InvertedIndex other;
-  other.add_document("d0", "c a b");
-  other.add_document("d1", "d c c");
-  other.add_document("d2", "e a");
-  EXPECT_EQ(build_segment(other), build_segment(index_of(texts)));
 }
 
 TEST(Segment, RejectsOtherData) {
@@ -123,7 +119,7 @@ TEST(Segment, RejectsOtherData) {
 
 TEST(Segment, RejectsOtherFormatVersions) {
   std::string bytes = build_segment(make_index());
-  bytes[8] = 2;  // the version's low byte
+  bytes[8] = 1;  // the version's low byte; version 1 had no titles or texts
   EXPECT_THROW(Segment::from_bytes(bytes), std::runtime_error);
 }
 
@@ -139,7 +135,7 @@ TEST(Segment, RejectsTrailingBytes) {
 }
 
 TEST(Segment, RejectsHugeCounts) {
-  // Claims 2^32 - 1 documents in a 48-byte segment.
+  // Claims 2^32 - 1 documents in a 64-byte segment.
   std::string bytes = build_segment(InvertedIndex{});
   bytes.replace(12, 4, "\xFF\xFF\xFF\xFF");
   EXPECT_THROW(Segment::from_bytes(bytes), std::runtime_error);
@@ -167,6 +163,8 @@ TEST(Segment, SurvivesAnySingleCorruptByte) {
       const Segment segment = Segment::from_bytes(corrupt);
       for (DocId doc = 0; doc < segment.num_docs(); ++doc) {
         static_cast<void>(segment.external_id(doc));
+        static_cast<void>(segment.title(doc));
+        static_cast<void>(segment.text(doc));
         static_cast<void>(segment.doc_length(doc));
       }
       for (std::size_t term = 0; term < segment.num_terms(); ++term) {
@@ -211,13 +209,13 @@ TEST(SegmentWriter, RejectsMisuse) {
   const std::vector<DocId> docs{0};
   const std::vector<std::uint32_t> freqs{1};
   SegmentWriter writer;
-  writer.add_document("a", 1);
+  writer.add_document("a", "", "", 1);
   EXPECT_THROW(writer.add_term("", docs, freqs), std::invalid_argument);
   writer.add_term("m", docs, freqs);
   EXPECT_THROW(writer.add_term("m", docs, freqs), std::invalid_argument);  // repeated
   EXPECT_THROW(writer.add_term("b", docs, freqs), std::invalid_argument);  // out of order
   EXPECT_THROW(writer.add_term("z", std::vector<DocId>{1}, freqs), std::invalid_argument);
-  EXPECT_THROW(writer.add_document("b", 1), std::invalid_argument);  // after a term
+  EXPECT_THROW(writer.add_document("b", "", "", 1), std::invalid_argument);  // after a term
   // A rejected call changes nothing: the segment holds just "a" and "m".
   writer.add_term("n", docs, freqs);
   const Segment segment = Segment::from_bytes(writer.finish());
@@ -236,7 +234,8 @@ TEST(MergeSegments, GivesTheSameBytesAsIndexingEverythingTogether) {
     // Ids continue across parts, so that they match the ids of `all`.
     InvertedIndex index;
     for (const std::string& text : part) {
-      index.add_document("d" + std::to_string(all.size() - part.size() + index.num_docs()), text);
+      index.add_document(
+          {"d" + std::to_string(all.size() - part.size() + index.num_docs()), "", text});
     }
     segments.push_back(Segment::from_bytes(build_segment(index)));
   }
@@ -261,7 +260,7 @@ TEST(MergeSegments, OfRandomSplitsGivesTheSameBytes) {
           std::min(texts.size() - first, std::uniform_int_distribution<std::size_t>(0, 150)(rng));
       InvertedIndex index;
       for (std::size_t i = first; i < first + size; ++i) {
-        index.add_document("d" + std::to_string(i), texts[i]);
+        index.add_document({"d" + std::to_string(i), "", texts[i]});
       }
       segments.push_back(Segment::from_bytes(build_segment(index)));
       first += size;
@@ -280,10 +279,14 @@ TEST(ExternalId, NumbersDocumentsAcrossSegments) {
       Segment::from_bytes(build_segment(InvertedIndex{})),
       Segment::from_bytes(build_segment(index_of({"c"}, "y"))),
   };
-  EXPECT_EQ(external_id(segments, 0), "x0");
-  EXPECT_EQ(external_id(segments, 1), "x1");
-  EXPECT_EQ(external_id(segments, 2), "y0");
-  EXPECT_THROW(external_id(segments, 3), std::out_of_range);
+  const auto external_id = [&](DocId doc) {
+    const SegmentDoc found = find_document(segments, doc);
+    return found.segment.external_id(found.doc);
+  };
+  EXPECT_EQ(external_id(0), "x0");
+  EXPECT_EQ(external_id(1), "x1");
+  EXPECT_EQ(external_id(2), "y0");
+  EXPECT_THROW(external_id(3), std::out_of_range);
 }
 
 }  // namespace

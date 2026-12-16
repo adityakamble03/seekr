@@ -48,17 +48,24 @@ number of terms:
 | Section     | Bytes        | Contents                                                                 |
 |-------------|--------------|--------------------------------------------------------------------------|
 | magic       | 8            | `SEEKRSEG`                                                               |
-| version     | 4            | format version, currently 1                                              |
+| version     | 4            | format version, currently 2                                              |
 | num_docs    | 4            | N                                                                        |
 | num_terms   | 4            | T                                                                        |
 | doc lengths | 4 N          | each document's length in terms (after stopword removal), by DocId       |
-| id offsets  | 8 (N + 1)    | document d's external id is bytes [off[d], off[d+1]) of the id blob      |
-| id blob     | off[N]       | the external ids, concatenated                                           |
+| ids         | 8 (N + 1) + blob | the external ids, as a string table (below)                          |
+| titles      | 8 (N + 1) + blob | the titles, as a string table                                        |
+| texts       | 8 (N + 1) + blob | the texts, as a string table                                         |
 | term rows   | 20 (T + 1)   | per term: u64 term offset, u64 postings offset, u32 document frequency; then a closing row holding the two blobs' sizes |
 | term blob   | term_off[T]  | the terms, concatenated, in strictly increasing byte order               |
 | postings    | post_off[T]  | the posting lists (section 3), concatenated in term order                |
 
-The file ends exactly where the postings do. An empty segment is 48 bytes.
+A string table is N + 1 offsets followed by the strings, concatenated: document d's string is bytes
+[off[d], off[d+1]) of the blob. The file ends exactly where the postings do. An empty segment is 64
+bytes.
+
+- **The documents themselves are stored**, so that a search can show titles and texts without
+  another database. Reading one takes two offsets and no copy. They are stored uncompressed, and
+  merges copy them. A search that only needs ids never touches their pages.
 
 - **Fixed-width rows plus blobs.** The i-th document's id, the i-th term and its posting list are
   each reached in O(1), with nothing to parse or build when the file is opened. `find(term)` is a
@@ -76,7 +83,7 @@ checks the following in O(N + T + blocks), without decoding a single posting:
 - the magic number and the version;
 - that every section fits in the file and nothing follows the last one. Sizes are computed in 64
   bits from 32-bit counts, so a huge count can't overflow into a small size;
-- that id offsets start at 0 and never decrease, and that term and postings offsets start at 0
+- that the string tables' offsets start at 0 and never decrease, and that term and postings offsets start at 0
   and strictly increase (terms and posting lists are never empty);
 - that terms strictly increase, since `find()` relies on it;
 - every posting list's block table (section 3).

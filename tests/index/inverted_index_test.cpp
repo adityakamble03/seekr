@@ -16,10 +16,10 @@ using Freqs = std::vector<std::uint32_t>;
 // 3 = {bird, bird, bird}.
 InvertedIndex make_pets_index() {
   InvertedIndex index;
-  index.add_document("d0", "The cats and the dogs. A cat!");
-  index.add_document("d1", "Dogs and birds");
-  index.add_document("d2", "");
-  index.add_document("d3", "Birds, birds, birds");
+  index.add_document({"d0", "", "The cats and the dogs. A cat!"});
+  index.add_document({"d1", "", "Dogs and birds"});
+  index.add_document({"d2", "", ""});
+  index.add_document({"d3", "", "Birds, birds, birds"});
   return index;
 }
 
@@ -34,11 +34,14 @@ TEST(InvertedIndex, StartsEmpty) {
 
 TEST(InvertedIndex, NumbersDocumentsInTheOrderTheyAreAdded) {
   InvertedIndex index;
-  EXPECT_EQ(index.add_document("first", "one"), 0u);
-  EXPECT_EQ(index.add_document("second", "two"), 1u);
+  EXPECT_EQ(index.add_document({"first", "", "one"}), 0u);
+  EXPECT_EQ(index.add_document({"second", "a title", "two"}), 1u);
   EXPECT_EQ(index.num_docs(), 2u);
-  EXPECT_EQ(index.external_id(0), "first");
-  EXPECT_EQ(index.external_id(1), "second");
+  EXPECT_EQ(index.document(0).id, "first");
+  EXPECT_EQ(index.document(1).id, "second");
+  EXPECT_EQ(index.document(1).title, "a title");
+  EXPECT_EQ(index.document(1).text, "two");
+  EXPECT_NE(index.postings("titl"), nullptr);  // the title is searchable too
 }
 
 TEST(InvertedIndex, RecordsWhichDocumentsHoldEachTermAndHowOften) {

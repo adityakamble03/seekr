@@ -66,7 +66,7 @@ int run(std::span<char* const> args) {
   seekr::index::Index index = seekr::index::Index::create(arguments.out_dir);
   seekr::index::InvertedIndex batch;
   seekr::for_each_document(arguments.corpus_path, [&](seekr::CorpusDocument document) {
-    batch.add_document(std::move(document.id), seekr::searchable_text(document));
+    batch.add_document(std::move(document));
     if (batch.num_docs() == arguments.segment_docs) {
       index.add(batch);
       batch = seekr::index::InvertedIndex();

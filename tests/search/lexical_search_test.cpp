@@ -58,7 +58,7 @@ std::vector<Segment> make_segments(const std::vector<std::string>& docs,
     const std::size_t last =
         s < sizes.size() ? std::min(first + sizes[s], docs.size()) : docs.size();
     InvertedIndex index;
-    for (std::size_t doc = first; doc < last; ++doc) index.add_document("id", docs[doc]);
+    for (std::size_t doc = first; doc < last; ++doc) index.add_document({"id", "", docs[doc]});
     segments.push_back(Segment::from_bytes(build_segment(index)));
     first = last;
   }

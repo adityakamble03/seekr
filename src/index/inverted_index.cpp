@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "seekr/corpus.hpp"
 #include "seekr/text/analyzer.hpp"
 
 namespace seekr::index {
@@ -18,9 +19,9 @@ constexpr std::uint64_t kMaxDocLength = std::numeric_limits<std::uint32_t>::max(
 
 }  // namespace
 
-DocId InvertedIndex::add_document(std::string external_id, std::string_view text) {
+DocId InvertedIndex::add_document(CorpusDocument document) {
   if (num_docs() >= kMaxDocs) throw std::length_error("the index is full");
-  std::vector<text::TermCount> counts = text::count_terms(text);
+  std::vector<text::TermCount> counts = text::count_terms(searchable_text(document));
 
   std::uint64_t length = 0;
   for (const text::TermCount& count : counts) length += count.count;
@@ -34,7 +35,7 @@ DocId InvertedIndex::add_document(std::string external_id, std::string_view text
     list.docs.push_back(doc);
     list.freqs.push_back(static_cast<std::uint32_t>(count.count));
   }
-  external_ids_.push_back(std::move(external_id));
+  documents_.push_back(std::move(document));
   doc_lengths_.push_back(static_cast<std::uint32_t>(length));
   total_length_ += length;
   return doc;

@@ -98,8 +98,8 @@ int run(std::span<char* const> args) {
   const auto search_end = Clock::now();
 
   for (std::size_t rank = 0; rank < hits.size(); ++rank) {
-    std::cout << std::format("{}\t{}\t{:.4f}\n", rank + 1,
-                             seekr::index::external_id(index.segments(), hits[rank].doc),
+    const auto [segment, doc] = seekr::index::find_document(index.segments(), hits[rank].doc);
+    std::cout << std::format("{}\t{}\t{:.4f}\n", rank + 1, segment.external_id(doc),
                              hits[rank].score);
   }
   std::cerr << std::format(
