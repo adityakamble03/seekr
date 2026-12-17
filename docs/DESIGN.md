@@ -1,7 +1,7 @@
 # Seekr design
 
 How Seekr stores its index and evaluates queries, and why. This covers what exists so far
-(milestones M0-M5); later milestones add sections.
+(milestones M0-M6); later milestones add sections.
 
 Contents:
 
@@ -13,25 +13,28 @@ Contents:
 6. [Query evaluation](#6-query-evaluation)
 7. [Vector index (HNSW)](#7-vector-index-hnsw)
 8. [Embeddings](#8-embeddings)
-9. [Lexical search measurements](#9-lexical-search-measurements)
-10. [Limitations](#10-limitations)
+9. [Hybrid search](#9-hybrid-search)
+10. [Lexical search measurements](#10-lexical-search-measurements)
+11. [Limitations](#11-limitations)
 
 ## 1. Overview
 
-An index is a directory of immutable segment files plus a manifest that lists the live ones:
+An index is a directory of immutable files plus a manifest that lists the live ones:
 
 ```
 my-index/
-  manifest.json     the live segments, in order; replacing it is the commit point
+  manifest.json     the live files; replacing it is the commit point
   seg-000011.seg    one segment: documents and their posting lists
   seg-000022.seg
   ...
+  vec-000023.hnsw   optional: the vectors of all documents, with their HNSW graph
 ```
 
 `seekr-index` reads a corpus in batches (`--segment-docs`, default 100,000 documents). Each
 batch is indexed in memory (`InvertedIndex`), written as a new segment and committed. Then the
 merge policy may merge the newest segments into one. A segment is never modified once written.
-Adding documents creates segments, and merging replaces several segments with one.
+Adding documents creates segments, and merging replaces several segments with one. With
+`--embeddings`, it then builds the vector index (section 7) and commits that too.
 
 `seekr-search` maps every live segment into memory and searches them all. DocIds number the
 documents of all segments consecutively, in the order they were added. Within a segment they
@@ -150,22 +153,24 @@ which hits Block-Max WAND returns, but never read out of bounds.
 ## 4. The index directory and commits
 
 ```json
-{"format_version": 1, "next_segment": 58, "segments": [11, 22, 33, 44, 55, 56, 57]}
+{"format_version": 2, "next_file": 59, "segments": [11, 22, 33, 44, 55, 56, 57], "vectors": 58}
 ```
 
-`segments` lists the live segment files, oldest first, by number (strictly increasing).
-`next_segment` is the number the next file will get. Numbers are never reused, so a file name
-always refers to the same contents.
+`segments` lists the live segment files, oldest first, by number (strictly increasing). `vectors`
+is the number of the vector file, or null. `next_file` is the number the next file will get. Numbers
+are never reused, so a file name always refers to the same contents.
 
-Every segment and manifest is written by `write_file_atomically`: write `<name>.tmp`, `fsync` it,
+Every file is written by `write_file_atomically`: write `<name>.tmp`, `fsync` it,
 `rename` it over `<name>`, and `fsync` the directory. On POSIX file systems `rename` is atomic, so
 a reader sees either the old file or the new one, never part of one. After the two `fsync`s, the
 new file survives a power cut.
 
 `Index::add` takes a batch:
 
-1. Write the batch as a new segment file, then map and validate it.
-2. Write a manifest that adds it. Replacing the manifest is the **commit point**.
+1. Write the batch as a new segment file, then map and validate it. If the index has vectors, the
+   caller also passes a vector index that covers the new documents, which becomes a new vector file.
+2. Write a manifest that lists the new files. Documents and vectors are thus committed together
+   and always match. Replacing the manifest is the **commit point**.
 3. Update the in-memory state, then delete every file the manifest no longer lists: segments that
    were merged away, and leftovers of an earlier crash (segments written but never committed,
    `.tmp` files).
@@ -386,7 +391,7 @@ memory, where the index can also grow.
 ### Recall and speed
 
 `build/release/bench/hnsw_bench` on 20,000 synthetic clustered vectors of 384 dimensions (200
-clusters, M = 16, ef_construction = 200), same machine as section 9, searches on one thread:
+clusters, M = 16, ef_construction = 200), same machine as section 10, searches on one thread:
 
 | ef           | recall@10 | Time per query |
 |--------------|----------:|---------------:|
@@ -447,7 +452,48 @@ How the two were compared:
 The one known difference is deliberate. If a text literally contains a special token such as
 `[SEP]`, the reference turns it into that token, and Seekr splits it like other text.
 
-## 9. Lexical search measurements
+## 9. Hybrid search
+
+BM25 finds documents that share the query's words. Vectors find documents that mean the same, in
+other words. Each misses documents the other finds, so the hybrid mode runs both and fuses their
+rankings (`hybrid_search`):
+
+1. BM25 takes its best 100 documents on a second thread, while HNSW takes its best 100 on the
+   calling thread (`--candidates` changes the number). The two share only read-only data.
+2. The two rankings are fused, and the best k documents are returned.
+
+BM25 scores and cosine similarities can't simply be added: cosine is at most 1, and BM25 has no upper
+limit and depends on the query. There are two ways around it (`fusion.hpp`):
+
+- **Reciprocal Rank Fusion** (default) ignores scores. A document gets 1 / (60 + rank) from each
+  ranking it is in. There is nothing to tune and no score scale to get wrong, but a document that
+  wins by a wide margin counts no more than one that wins narrowly.
+- **Weighted sum.** Each ranking's scores are scaled to [0, 1] (min-max), then summed with weight
+  alpha for the semantic side. It keeps the margins, and alpha can shift the balance per corpus. But
+  the scale depends on the lowest score among the candidates, so changing their number changes the
+  fused scores. A document that only one side found gets 0 from the other.
+
+**Where the threads come from.** Every hybrid query starts a thread with `std::async`, which costs
+tens of microseconds. That is small next to the searches themselves, and needs no pool to size or
+shut down.
+
+### One vector index per index, not per segment
+
+Posting lists are split into segments, but there is a single HNSW graph over all documents. The
+alternative, which Lucene chose, is a graph per segment.
+
+|                       | One graph (Seekr)                  | A graph per segment (Lucene)            |
+|-----------------------|------------------------------------|-----------------------------------------|
+| Search                | one graph, O(log N)                | every segment's graph, then merge       |
+| Adding documents      | insert into the graph in memory    | build a small graph for the new segment |
+| Writing a commit      | the whole vector file again        | only the new segment's graph            |
+| Merging segments      | nothing to do: DocIds don't change | rebuild the merged graph, the main cost |
+
+One graph makes searches fast and merges free. The price is that each commit rewrites the vector
+file, 1.6 KB per document, however few documents are new. That suits an index which is searched far
+more often than it is written to, and commits that batch many documents.
+
+## 10. Lexical search measurements
 
 Setup: AMD Ryzen 7 7840HS, WSL2 Ubuntu 24.04, GCC 13.3 Release (-O3). Single thread pinned to one
 core, index files in the page cache. Times are the best of 5 runs, averaged over all of a corpus's
@@ -527,7 +573,7 @@ SciFact retrieval quality is unchanged from the in-memory index of M2: nDCG@10 0
 Recall@100 0.9287 for all three algorithms, whether the index is one segment, 8, or 52 batches
 merged down to 7.
 
-## 10. Limitations
+## 11. Limitations
 
 - **No deletions or updates.** Supporting them would take a per-segment bitmap of deleted
   documents, and merges that drop them.
@@ -541,6 +587,7 @@ merged down to 7.
   StreamVByte) would decode several times faster, and is the next lever.
 - **No MaxScore.** For long queries and large k, MaxScore (which Lucene now prefers for
   disjunctions) would likely beat both WANDs.
+- **Every commit rewrites the vector file** (section 9).
 - **The vector index has no deletions either**, and it must fit in memory: vectors are stored as
   full float32 values. Quantizing them (int8, or product quantization) would take 4 to 30 times
   less, for some recall.

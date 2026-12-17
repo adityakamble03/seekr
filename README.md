@@ -24,7 +24,7 @@ reproduce them.
 | M3 | On-disk compressed segments, mmap, merging, WAND and Block-Max WAND | done |
 | M4 | HNSW from scratch: AVX2 kernels, concurrent build, serialization | done |
 | M5 | Dense embeddings: sentence-transformers offline, or ONNX Runtime with a from-scratch tokenizer | done |
-| M6 | Hybrid retrieval (RRF, weighted fusion) | planned |
+| M6 | Hybrid retrieval: BM25 and HNSW in parallel, RRF and weighted fusion | done |
 | M7 | Evaluation (BEIR) and benchmarks | planned |
 | M8 | HTTP server, Docker | planned |
 | M9 | Docs and polish | planned |
@@ -55,7 +55,7 @@ Index a corpus in [BEIR](https://github.com/beir-cellar/beir)'s JSONL format
 cmake --preset release && cmake --build --preset release
 build/release/tools/seekr-index corpus.jsonl my-index
 build/release/tools/seekr-search my-index "tnf alpha receptor signalling" -k 5
-build/release/tools/seekr-search my-index "tnf receptor" --mode and --k1 1.2 --b 0.75
+build/release/tools/seekr-search my-index "tnf receptor" --match and --k1 1.2 --b 0.75
 ```
 
 `seekr-index` writes the index to a directory of immutable, compressed segment
@@ -65,15 +65,20 @@ segment, and merges small segments as it goes. `seekr-search` memory-maps the
 segments. The file formats, commit protocol, merge policy and query
 algorithms are described in [docs/DESIGN.md](docs/DESIGN.md).
 
-`seekr-search` prints one hit per line: rank, document id and BM25 score,
-separated by tabs. Options:
+`seekr-search` prints one hit per line: rank, document id and score, separated by tabs. Options:
 
 | Option | Meaning | Default |
 |---|---|---|
 | `-k N` | number of hits | 10 |
-| `--mode or\|and` | match documents with any / every query term | `or` |
-| `--k1 X`, `--b X` | BM25 term-frequency saturation and length normalization | 0.9, 0.4 |
+| `--mode lexical\|semantic\|hybrid` | search by BM25, by vectors, or by both | `lexical` |
+| `--match or\|and` | BM25: match documents with any / every query term | `or` |
+| `--k1 X`, `--b X` | BM25: term-frequency saturation and length normalization | 0.9, 0.4 |
 | `--algorithm exhaustive\|wand\|bmw` | how an `or` query finds its top k: score every match, WAND, or Block-Max WAND. All three return identical results | `wand` |
+| `--model DIR` or `--query-vector FILE` | where the query's vector comes from; semantic and hybrid need one of them | |
+| `--ef N` | size of the HNSW search: more finds more of the true neighbours, slower | 100 |
+| `--fusion rrf\|weighted` | hybrid: Reciprocal Rank Fusion, or a weighted sum of scaled scores | `rrf` |
+| `--alpha X` | `weighted`: weight of the semantic side, 0 to 1 | 0.5 |
+| `--candidates N` | hybrid: how many hits each side hands to the fusion | 100 |
 
 ### Embeddings
 
@@ -94,7 +99,13 @@ python3 scripts/get_data.py model     # the model in ONNX format, into data/mode
 build/release/tools/seekr-embed data/scifact/corpus.jsonl data/scifact/corpus.f32 --model data/model
 ```
 
-Both give the [same vectors](docs/DESIGN.md#8-embeddings).
+Both give the [same vectors](docs/DESIGN.md#8-embeddings). Then index them with the documents, and
+search by words and meaning at once (`--model` needs the ONNX build):
+
+```sh
+build/release/tools/seekr-index data/scifact/corpus.jsonl scifact-index --embeddings data/scifact/corpus.f32
+build/release/tools/seekr-search scifact-index "does vitamin d prevent infections" --mode hybrid --model data/model
+```
 
 ## Benchmarks
 
@@ -106,7 +117,7 @@ build/release/bench/hnsw_bench    # vector search
 `seekr_bench` compares exhaustive scoring, WAND and Block-Max WAND on a synthetic
 200,000-document corpus (and checks that they agree), and measures posting
 list decoding. Measurements on BEIR corpora are in
-[docs/DESIGN.md](docs/DESIGN.md#9-lexical-search-measurements): at k = 10, WAND is 1.6x
+[docs/DESIGN.md](docs/DESIGN.md#10-lexical-search-measurements): at k = 10, WAND is 1.6x
 faster than exhaustive scoring on FiQA and 1.7x on TREC-COVID, with identical
 results.
 

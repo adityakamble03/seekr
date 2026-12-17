@@ -118,6 +118,8 @@ add_library(seekr STATIC
   src/index/inverted_index.cpp
   src/index/postings.cpp
   src/index/segment.cpp
+  src/search/fusion.cpp
+  src/search/hybrid_search.cpp
   src/search/lexical_search.cpp
   src/text/analyzer.cpp
   src/text/porter_stemmer.cpp

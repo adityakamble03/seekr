@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "seekr/dense/hnsw.hpp"
+#include "seekr/index/file_io.hpp"
 #include "seekr/index/inverted_index.hpp"
 #include "seekr/index/segment.hpp"
 
@@ -172,6 +174,73 @@ TEST(Index, RemovesFilesLeftByACrashAtTheNextCommit) {
   EXPECT_EQ(files_in(dir), (std::set<std::string>{"manifest.json", "notes.txt", "seg-000001.seg"}));
 }
 
+// A vector index of `count` vectors: node i's points in direction i.
+dense::HnswIndex vectors_for(std::size_t count) {
+  dense::HnswIndex vectors(8);
+  std::vector<float> values(8 * count, 0.0f);
+  for (std::size_t i = 0; i < count; ++i) values[8 * i + i % 8] = 1.0f;
+  vectors.add(values);
+  return vectors;
+}
+
+TEST(Index, CommitsVectorsTogetherWithDocuments) {
+  const std::filesystem::path dir = make_temp_dir("seekr_index_vectors");
+  Index index = Index::create(dir, {.merge_factor = 3});
+  EXPECT_FALSE(index.has_vectors());
+  EXPECT_THROW(index.load_vectors(), std::runtime_error);
+
+  index.add(batch(2, "a"));
+  const dense::HnswIndex two = vectors_for(2);
+  index.add(InvertedIndex{}, &two);  // vectors for documents that are already there
+  EXPECT_TRUE(index.has_vectors());
+  EXPECT_EQ(index.load_vectors().to_bytes(), two.to_bytes());
+  EXPECT_EQ(files_in(dir),
+            (std::set<std::string>{"manifest.json", "seg-000001.seg", "vec-000002.hnsw"}));
+
+  const dense::HnswIndex three = vectors_for(3);
+  index.add(batch(1, "b"), &three);  // the old vector file is replaced
+  EXPECT_EQ(files_in(dir), (std::set<std::string>{"manifest.json", "seg-000001.seg",
+                                                  "seg-000003.seg", "vec-000004.hnsw"}));
+  EXPECT_EQ(Index::open(dir).load_vectors().to_bytes(), three.to_bytes());
+
+  // This add also triggers a merge, which keeps the vectors.
+  const dense::HnswIndex four = vectors_for(4);
+  index.add(batch(1, "c"), &four);
+  EXPECT_EQ(doc_counts(index), Counts{4});
+  EXPECT_EQ(Index::open(dir).load_vectors().to_bytes(), four.to_bytes());
+  EXPECT_EQ(files_in(dir).size(), 3u);
+}
+
+TEST(Index, RejectsVectorsThatDoNotMatchTheDocuments) {
+  const std::filesystem::path dir = make_temp_dir("seekr_index_vector_mismatch");
+  Index index = Index::create(dir);
+  const dense::HnswIndex two = vectors_for(2);
+  const dense::HnswIndex three = vectors_for(3);
+  EXPECT_THROW(index.add(batch(2, "a"), &three), std::invalid_argument);
+  EXPECT_EQ(index.num_docs(), 0u);
+  index.add(batch(2, "a"), &two);
+  EXPECT_THROW(index.add(batch(1, "b")), std::invalid_argument);        // no vectors for it
+  EXPECT_THROW(index.add(batch(1, "b"), &two), std::invalid_argument);  // one too few
+  EXPECT_EQ(index.num_docs(), 2u);
+
+  // A vector file that is valid, but for another number of documents.
+  write_file_atomically(dir / "vec-000002.hnsw", three.to_bytes());
+  EXPECT_THROW(Index::open(dir).load_vectors(), std::runtime_error);
+  std::filesystem::remove(dir / "vec-000002.hnsw");
+  EXPECT_THROW(Index::open(dir).load_vectors(), std::runtime_error);
+}
+
+TEST(Index, AddsSeveralSegmentsAsOne) {
+  const std::filesystem::path dir = make_temp_dir("seekr_index_add_segments");
+  Index index = Index::create(dir);
+  index.add(batch(2, "a"));
+  const std::vector<Segment> segments{Segment::from_bytes(build_segment(batch(1, "b"))),
+                                      Segment::from_bytes(build_segment(batch(2, "c")))};
+  index.add(segments);
+  EXPECT_EQ(doc_counts(index), (Counts{2, 3}));
+  EXPECT_EQ(all_ids(index), (std::vector<std::string>{"a0", "a1", "b0", "c0", "c1"}));
+}
+
 TEST(Index, RejectsCorruptManifests) {
   const std::filesystem::path dir = make_temp_dir("seekr_index_manifest");
   {
@@ -191,18 +260,20 @@ TEST(Index, RejectsCorruptManifests) {
   open_with("");
   open_with("not json");
   open_with("[1, 2]");
-  open_with(R"({"next_segment": 2, "segments": [1]})");                       // no version
-  open_with(R"({"format_version": 2, "next_segment": 2, "segments": [1]})");  // future version
-  open_with(R"({"format_version": 1, "segments": [1]})");                     // no next_segment
-  open_with(R"({"format_version": 1, "next_segment": -2, "segments": [1]})");
-  open_with(R"({"format_version": 1, "next_segment": 2, "segments": 1})");
-  open_with(R"({"format_version": 1, "next_segment": 2, "segments": ["1"]})");
-  open_with(R"({"format_version": 1, "next_segment": 2, "segments": [2]})");     // >= next_segment
-  open_with(R"({"format_version": 1, "next_segment": 3, "segments": [1, 1]})");  // repeated
+  open_with(R"({"next_file": 2, "segments": [1]})");                       // no version
+  open_with(R"({"format_version": 3, "next_file": 2, "segments": [1]})");  // future version
+  open_with(R"({"format_version": 2, "segments": [1]})");                  // no next_file
+  open_with(R"({"format_version": 2, "next_file": -2, "segments": [1]})");
+  open_with(R"({"format_version": 2, "next_file": 2, "segments": 1})");
+  open_with(R"({"format_version": 2, "next_file": 2, "segments": ["1"]})");
+  open_with(R"({"format_version": 2, "next_file": 2, "segments": [2]})");     // >= next_file
+  open_with(R"({"format_version": 2, "next_file": 3, "segments": [1, 1]})");  // repeated
+  open_with(R"({"format_version": 2, "next_file": 2, "segments": [1], "vectors": 2})");
+  open_with(R"({"format_version": 2, "next_file": 2, "segments": [1], "vectors": "1"})");
 
   // A valid manifest that lists a missing segment file: the error names that file.
   std::ofstream(dir / kManifestFileName)
-      << R"({"format_version": 1, "next_segment": 9, "segments": [1, 8]})";
+      << R"({"format_version": 2, "next_file": 9, "segments": [1, 8]})";
   try {
     Index::open(dir);
     FAIL() << "expected std::runtime_error";

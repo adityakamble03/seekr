@@ -28,6 +28,8 @@ add_executable(seekr_tests
   index/postings_test.cpp
   index/segment_test.cpp
   search/bm25_test.cpp
+  search/fusion_test.cpp
+  search/hybrid_search_test.cpp
   search/lexical_search_test.cpp
   search/top_k_test.cpp
   text/analyzer_test.cpp
@@ -55,6 +57,6 @@ add_test(NAME cli
     -DSEEKR_INDEX=$<TARGET_FILE:seekr-index>
     -DSEEKR_SEARCH=$<TARGET_FILE:seekr-search>
     -DSEEKR_EMBED=$<TARGET_FILE:seekr-embed>
-    -DCORPUS=${CMAKE_CURRENT_SOURCE_DIR}/data/tiny_corpus.jsonl
+    -DDATA_DIR=${CMAKE_CURRENT_SOURCE_DIR}/data
     -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli
     -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)

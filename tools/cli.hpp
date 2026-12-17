@@ -4,9 +4,12 @@
 
 #include <charconv>
 #include <format>
+#include <initializer_list>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace seekr::tools {
 
@@ -28,6 +31,19 @@ T parse_number(std::string_view option, std::string_view text) {
     throw UsageError(std::format("invalid value for {}: '{}'", option, text));
   }
   return value;
+}
+
+// `text` must be one of the names in `choices`; returns the value next to it.
+template <typename T>
+T parse_choice(std::string_view option, std::string_view text,
+               std::initializer_list<std::pair<std::string_view, T>> choices) {
+  std::string names;
+  for (const auto& [name, value] : choices) {
+    if (text == name) return value;
+    names += (names.empty() ? "" : ", ");
+    names += name;
+  }
+  throw UsageError(std::format("invalid value for {}: '{}' (expected {})", option, text, names));
 }
 
 }  // namespace seekr::tools

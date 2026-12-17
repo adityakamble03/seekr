@@ -1,5 +1,5 @@
 # End-to-end test of the command-line tools, run by CTest as a CMake script:
-#   cmake -DSEEKR_INDEX=... -DSEEKR_SEARCH=... -DSEEKR_EMBED=... -DCORPUS=... -DWORK_DIR=...
+#   cmake -DSEEKR_INDEX=... -DSEEKR_SEARCH=... -DSEEKR_EMBED=... -DDATA_DIR=... -DWORK_DIR=...
 #         -P cli_test.cmake
 # It checks exit codes, the ranked ids printed and the error messages. Score values are only
 # checked for format here; the unit tests check them.
@@ -53,6 +53,7 @@ function(expect_error expected_exit pattern)
   endif()
 endfunction()
 
+set(CORPUS "${DATA_DIR}/tiny_corpus.jsonl")
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
@@ -79,16 +80,16 @@ expect_hits("coffee;cafe" "COFFEE!")  # queries are analyzed like documents
 # term frequency, so matching both words wins. "coffee" and "tea" tie exactly (same tf, length
 # and idf), and the lower DocId goes first.
 expect_hits("cafe;coffee;tea" "coffee tea")
-expect_hits("cafe;coffee;tea" "coffee tea" --mode or)
-expect_hits("cafe" "coffee tea" --mode and)
+expect_hits("cafe;coffee;tea" "coffee tea" --match or)
+expect_hits("cafe" "coffee tea" --match and)
 expect_hits("coffee;tea" "brewed")
 expect_hits("coffee" "brewed" -k 1)  # a tie: the lower DocId is kept
 expect_hits("" "brewed" -k 0)
 expect_hits("press" "printing")
 expect_hits("coffee;cafe" "coffee" --k1 1.2 --b 0.75)
 expect_hits("" "zebra")  # no document has it
-expect_hits("" "coffee zebra" --mode and)
-expect_hits("coffee;cafe" "coffee zebra" --mode or)
+expect_hits("" "coffee zebra" --match and)
+expect_hits("coffee;cafe" "coffee zebra" --match or)
 expect_hits("" "the")  # only a stopword
 foreach(algorithm exhaustive wand bmw)
   expect_hits("cafe;coffee;tea" "coffee tea" --algorithm ${algorithm})
@@ -114,6 +115,31 @@ if(NOT EXISTS "${WORK_DIR}/split1/seg-000005.seg" OR EXISTS "${WORK_DIR}/split1/
   message(FATAL_ERROR "--segment-docs 1 should write five segments")
 endif()
 
+# --- Vectors --------------------------------------------------------------------
+# tiny_corpus.f32 holds the documents' real embeddings, and tiny_query.f32 that of "a hot beverage
+# in the morning", which shares no word with any document.
+run(0 "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/vectors" --embeddings "${DATA_DIR}/tiny_corpus.f32" --threads 2)
+if(NOT ERR MATCHES "HNSW graph of 5 vectors")
+  message(FATAL_ERROR "unexpected seekr-index output:\n${ERR}")
+endif()
+set(VECTOR_SEARCH "${SEEKR_SEARCH}" "${WORK_DIR}/vectors" "printing coffee" --query-vector "${DATA_DIR}/tiny_query.f32")
+
+# expect_vector_hits(<id;id;...> <options...>): like expect_hits(), for VECTOR_SEARCH.
+function(expect_vector_hits expected_ids)
+  run(0 ${VECTOR_SEARCH} ${ARGN})
+  string(REGEX REPLACE "[0-9]+\t([a-z]+)\t[0-9.]+\n" "\\1;" actual "${OUT}")
+  if(NOT actual STREQUAL "${expected_ids};")
+    message(FATAL_ERROR "${ARGN}\nexpected: ${expected_ids};\ngot:      ${actual}")
+  endif()
+endfunction()
+expect_vector_hits("press;coffee;cafe" --mode lexical)
+expect_vector_hits("cafe;coffee;tea;press;beans" --mode semantic)
+expect_vector_hits("cafe;coffee;press;tea;beans" --mode hybrid)  # press is 1st and 4th
+expect_vector_hits("cafe;coffee" --mode hybrid -k 2 --candidates 3 --ef 5)
+# At its extremes, the weighted sum is one side's ranking.
+expect_vector_hits("press;coffee" --mode hybrid -k 2 --fusion weighted --alpha 0)
+expect_vector_hits("cafe;coffee;tea;press;beans" --mode hybrid --fusion weighted --alpha 1)
+
 # --- Errors -------------------------------------------------------------------
 expect_error(2 "usage: seekr-index" "${SEEKR_INDEX}")
 expect_error(2 "--segment-docs must be at least 1" "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/x" --segment-docs 0)
@@ -131,19 +157,31 @@ expect_error(2 "--threads must be at least 1" "${SEEKR_EMBED}" "${CORPUS}" "${WO
 # Fails with or without ONNX Runtime in the build, for different reasons.
 expect_error(1 "seekr-embed: " "${SEEKR_EMBED}" "${CORPUS}" "${WORK_DIR}/x.f32" --model "${WORK_DIR}/missing")
 
+expect_error(1 "tiny_query\\.f32 was not made from" "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/wrong" --embeddings "${DATA_DIR}/tiny_query.f32")
+if(EXISTS "${WORK_DIR}/wrong")
+  message(FATAL_ERROR "a wrong vector file should leave no index behind")
+endif()
+expect_error(2 "--threads must be at least 1" "${SEEKR_INDEX}" "${CORPUS}" "${WORK_DIR}/x" --threads 0)
+expect_error(2 "needs either --model or --query-vector" "${SEEKR_SEARCH}" "${WORK_DIR}/vectors" "coffee" --mode hybrid)
+expect_error(2 "needs either --model or --query-vector" ${VECTOR_SEARCH} --mode hybrid --model x)
+expect_error(1 "expected one vector, found 5" "${SEEKR_SEARCH}" "${WORK_DIR}/vectors" "coffee" --mode hybrid --query-vector "${DATA_DIR}/tiny_corpus.f32")
+expect_error(1 "has no vectors" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --mode semantic --query-vector "${DATA_DIR}/tiny_query.f32")
+expect_error(1 "alpha must be in" ${VECTOR_SEARCH} --mode hybrid --fusion weighted --alpha 2)
+
 expect_error(2 "usage: seekr-search" "${SEEKR_SEARCH}")
 expect_error(2 "expected an index directory and a query" "${SEEKR_SEARCH}" "${WORK_DIR}/index")
 expect_error(2 "-k needs a value" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" -k)
 expect_error(2 "invalid value for -k: 'ten'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" -k ten)
 expect_error(2 "invalid value for -k: '-1'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" -k -1)
+expect_error(2 "invalid value for --match: 'xor' .expected or, and." "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --match xor)
 expect_error(2 "invalid value for --mode: 'xor'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --mode xor)
 expect_error(2 "invalid value for --algorithm: 'fast'" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --algorithm fast)
 expect_error(2 "unknown option --verbose" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --verbose)
 expect_error(1 "b must be in \\[0, 1\\]" "${SEEKR_SEARCH}" "${WORK_DIR}/index" "coffee" --b 2)
 expect_error(1 "no index in" "${SEEKR_SEARCH}" "${WORK_DIR}/missing" "coffee")
 file(MAKE_DIRECTORY "${WORK_DIR}/corrupt")
-file(WRITE "${WORK_DIR}/corrupt/manifest.json" "{\"format_version\": 1}")
-expect_error(1 "manifest\\.json: \"next_segment\" missing" "${SEEKR_SEARCH}" "${WORK_DIR}/corrupt" "coffee")
-file(WRITE "${WORK_DIR}/corrupt/manifest.json" "{\"format_version\": 1, \"next_segment\": 2, \"segments\": [1]}")
+file(WRITE "${WORK_DIR}/corrupt/manifest.json" "{\"format_version\": 2}")
+expect_error(1 "manifest\\.json: \"next_file\" missing" "${SEEKR_SEARCH}" "${WORK_DIR}/corrupt" "coffee")
+file(WRITE "${WORK_DIR}/corrupt/manifest.json" "{\"format_version\": 2, \"next_file\": 2, \"segments\": [1]}")
 file(WRITE "${WORK_DIR}/corrupt/seg-000001.seg" "not a segment")
 expect_error(1 "seg-000001\\.seg: not a Seekr segment" "${SEEKR_SEARCH}" "${WORK_DIR}/corrupt" "coffee")
